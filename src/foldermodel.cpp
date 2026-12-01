@@ -491,9 +491,11 @@ bool statEntry(int dfd, const char *name, struct stat *st, int *linkError) {
 
 // A name says nothing about a downloaded program or one you just built,
 // and reading its header would make big folders crawl, but a file with no
-// type of its own and the executable bit set is a program.
+// type of its own and the executable bit set is a program. One its
+// extension already names (an executable main.zig is code) keeps that kind.
 QString kindForProgram(const QString &mime, const QString &kind) {
-    return mime == QLatin1String("application/octet-stream") ? QStringLiteral("executable") : kind;
+    return mime == QLatin1String("application/octet-stream") && kind == QLatin1String("other")
+               ? QStringLiteral("executable") : kind;
 }
 
 FolderModel::Entry entryFromStat(const QString &name, const QString &fullPath, const struct stat *st,

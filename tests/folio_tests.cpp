@@ -1524,12 +1524,13 @@ private slots:
     void folderListsProgramsWithNoTypeAsPrograms()
     {
         // A downloaded binary has no extension to name it, but its
-        // executable bit says it runs. A script or a picture keeps its own
-        // kind, and a file with no type and no bit stays a plain file.
+        // executable bit says it runs. A script, a source file or a picture
+        // keeps its own kind, and a file with no type and no bit stays a
+        // plain file.
         QTemporaryDir dir;
-        for (const char *name : {"v2rayN", "notes", "run.sh", "photo.png"})
+        for (const char *name : {"v2rayN", "notes", "run.sh", "main.zig", "photo.png"})
             write(dir.filePath(name), "x");
-        for (const char *name : {"v2rayN", "run.sh", "photo.png"})
+        for (const char *name : {"v2rayN", "run.sh", "main.zig", "photo.png"})
             QVERIFY(QFile::setPermissions(dir.filePath(name), QFile::permissions(dir.filePath(name)) | QFile::ExeOwner));
 
         QString error;
@@ -1540,11 +1541,13 @@ private slots:
         QCOMPARE(kinds.value("v2rayN"), QString("executable"));
         QCOMPARE(kinds.value("notes"), QString("other"));
         QCOMPARE(kinds.value("run.sh"), QString("code"));
+        QCOMPARE(kinds.value("main.zig"), QString("code"));
         QCOMPARE(kinds.value("photo.png"), QString("image"));
 
         const QMimeDatabase mimes;
         QCOMPARE(FolderModel::entryFor(QFileInfo(dir.filePath("v2rayN")), mimes).kind, QString("executable"));
         QCOMPARE(FolderModel::entryFor(QFileInfo(dir.filePath("notes")), mimes).kind, QString("other"));
+        QCOMPARE(FolderModel::entryFor(QFileInfo(dir.filePath("main.zig")), mimes).kind, QString("code"));
     }
 
     void folderListMatchesEntryForMimeExceptions()
