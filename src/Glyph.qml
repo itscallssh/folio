@@ -47,6 +47,17 @@ Item {
             return "M6 3h8l4 4v14H6zM14 3v4h4"
         return "M8 3H14L18 7V19Q18 21 16 21H8Q6 21 6 19V5Q6 3 8 3ZM14 3v4h4"
     }
+    // A digit for the binary glyph, 3 wide and 6 tall from its top left.
+    function zero(x, y) { return box(x, y, 3, 6, 1.5) }
+    function one(x, y) { return "M" + x + " " + y + "v6M" + (x - 1.25) + " " + (y + 1.25) + "L" + x + " " + y }
+    // A zip's teeth: `n` pairs from `y` down, left and right in turn,
+    // meeting over the middle of the grid.
+    function teeth(y, n) {
+        let d = ""
+        for (let i = 0; i < n; ++i)
+            d += "M9.5 " + (y + i * 3) + "h3.5M11 " + (y + i * 3 + 1.5) + "h3.5"
+        return d
+    }
     function folderBox() {
         if (r <= 0)
             return "M3 6h7l2 2h9v11H3z"
@@ -67,15 +78,21 @@ Item {
         // stand-in, which is the page already.
         case "page-text": return "M5 5h14M5 9.5h14M5 14h14M5 18.5h8"
         case "page-document": return "M5 5h9M5 10h14M5 14h14M5 18h11"
-        // A zipped file: the zip's teeth down the middle of the page,
-        // alternating sides, and its pull where they end.
-        case "archive": return page() + "M10.5 4.5h1.5M12 7h1.5M10.5 9.5h1.5" + box(10, 12, 4, 5.5, r / 2)
-        // The same zip on the grid's paper, running down from its top edge.
-        case "page-archive": return "M8 1h4M12 3.5h4M8 6h4M12 8.5h4M8 11h4M12 13.5h4" + box(8, 15.5, 8, 7, r / 2) + "M12 17.5v3"
+        // A zipped file: the zip's track down the middle of the page, its
+        // slider and its pull where the teeth end.
+        case "archive": return page() + "M12 3v7M10.5 4.5h1.5M12 6h1.5M10.5 7.5h1.5M12 9h1.5" + box(10.25, 10, 3.5, 2.5, 1) + box(11, 12.5, 2, 4, 1)
+        // The same zip on the grid's paper, running down from its top
+        // edge: two rows of interlocking teeth, the slider, and a pill pull.
+        case "page-archive": return teeth(1.5, 4)
+                                    + box(9, 13, 6, 3.5, 1.5) + box(10, 16.5, 4, 6, 2) + "M12 18.5v2"
+        // Raw bytes: a block of ones and zeros.
+        case "page-binary": return zero(4.5, 4) + one(12, 4) + zero(16.5, 4) + one(7, 14) + zero(10.5, 14) + one(19.5, 14)
         case "disc": return circle(12, 12, 9) + circle(12, 12, 2.5) + "M6.7 10.6A5.5 5.5 0 0 1 10.6 6.7M17.3 13.4A5.5 5.5 0 0 1 13.4 17.3"
         case "code": return "M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"
         case "spreadsheet": return box(3, 4, 18, 16, r) + "M3 9.5h18M3 14.5h18M9 9.5v10.5M15 9.5v10.5"
-        case "presentation": return box(3, 4, 18, 12, r) + "M12 16v3M8 21l4-2 4 2M7.5 13v-2M12 13v-5M16.5 13v-3.5"
+        // A slide from a deck: a title, a pie chart and its legend, with the
+        // next slide's edge underneath.
+        case "presentation": return box(2.5, 4, 19, 13.5, r) + "M5.5 20.5h13M5.5 7.5h6" + circle(8.5, 12.5, 2.75) + "M8.5 9.75v2.75h2.75M14 9.5h4.5M14 12h4.5M14 14.5h2.5"
         case "font": return "M5.5 20L12 4l6.5 16M7.5 15h9M4 20h3.5M16.5 20h3.5"
         case "database": return "M4.5 6.5a7.5 2.5 0 1 0 15 0a7.5 2.5 0 1 0 -15 0M4.5 6.5v11M19.5 6.5v11M4.5 12a7.5 2.5 0 0 0 15 0M4.5 17.5a7.5 2.5 0 0 0 15 0"
         case "package": return "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"

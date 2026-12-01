@@ -140,13 +140,13 @@ function kindGlyph(kind) {
 
 // The glyph on a file's paper stand-in in the grid: a page's own kinds show
 // what's written on it rather than a page within the page, and a file of
-// no known kind is the blank page with its extension.
+// no known kind shows raw bytes.
 function cardGlyph(kind) {
     switch (kind) {
     case "text": return "page-text"
     case "archive": return "page-archive"
     case "document": return "page-document"
-    case "other": return ""
+    case "other": return "page-binary"
     default: return kindGlyph(kind)
     }
 }
