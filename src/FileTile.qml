@@ -269,7 +269,9 @@ Item {
                 anchors.fill: parent
                 active: thumb.status !== Image.Ready
                 sourceComponent: tile.kind === "audio" ? waveArt
+                               : tile.kind === "video" ? reelArt
                                : tile.kind === "disc" ? discArt
+                               : tile.kind === "pdf" ? pageArt
                                : symbolArt
             }
 
@@ -292,10 +294,12 @@ Item {
                 const w = width, h = height
                 if (thumb.status === Image.Ready)
                     return Qt.rect(thumb.x, thumb.y, thumb.width, thumb.height)
-                if (tile.kind === "audio")
+                if (tile.kind === "audio" || tile.kind === "video")
                     return Qt.rect(0, 0, w, h)
                 if (tile.kind === "disc")
                     return Qt.rect((w - 88) / 2, (h - 88) / 2, 88, 88)
+                if (tile.kind === "pdf")
+                    return Qt.rect((w - 66) / 2, 0, 66, h)
                 return Qt.rect((w - 76) / 2, 0, 76, h)
             }
             Rectangle {
@@ -339,6 +343,39 @@ Item {
     }
 
     Component {
+        id: pageArt
+
+        Item {
+            Rectangle {
+                id: page
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 66; height: 92
+                color: theme.lighterBackground
+                border.width: 1
+                border.color: Qt.alpha(theme.foreground, 0.16)
+                radius: tile.iconRadius
+                // A heading and five lines of text, each placed by hand: a Column and a Repeater cost more to make than the six bars.
+                Rectangle { x: 9; y: 11; width: 34; height: 4; color: tile.kindColor }
+                Rectangle { x: 9; y: 21; width: 48; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
+                Rectangle { x: 9; y: 29; width: 48; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
+                Rectangle { x: 9; y: 37; width: 40; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
+                Rectangle { x: 9; y: 45; width: 48; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
+                Rectangle { x: 9; y: 53; width: 30; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
+            }
+            Rectangle {
+                visible: tile.extension.length > 0
+                anchors.left: page.left
+                anchors.bottom: page.bottom
+                anchors.bottomMargin: 6
+                width: badge.implicitWidth + 8
+                height: badge.implicitHeight + 2
+                color: tile.kindColor
+                Text { id: badge; anchors.centerIn: parent; text: tile.extension.slice(0, 4); textFormat: Text.PlainText; font.family: theme.fontFamily; font.pixelSize: 9; font.bold: true; color: theme.background }
+            }
+        }
+    }
+
+    Component {
         id: waveArt
 
         // Decorative, not the real waveform: bars seeded from the name so each
@@ -365,6 +402,16 @@ Item {
                 }
             }
             Text { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: tile.extension; textFormat: Text.PlainText; font.family: theme.fontFamily; font.pixelSize: 9; color: theme.secondaryForeground }
+        }
+    }
+
+    Component {
+        id: reelArt
+
+        Rectangle {
+            color: theme.darkBackground
+            radius: tile.iconRadius
+            Glyph { anchors.centerIn: parent; name: "play"; size: 22; scaled: false; color: tile.kindColor }
         }
     }
 
@@ -426,15 +473,22 @@ Item {
         }
     }
 
-    // A file's outline: a page with its top corner folded down, rounded
-    // like the folders on themes that round windows.
+    // A file's outline: a page with its top corner cut where it folds,
+    // rounded like the folders on themes that round windows. The fold
+    // itself is its own closed shape (see foldPath), so each fills whole.
     function pagePath(r) {
         if (r <= 0)
-            return "M0.5 0.5H55.5L75.5 20.5V91.5H0.5ZM55.5 0.5V20.5H75.5"
+            return "M0.5 0.5H55.5L75.5 20.5V91.5H0.5Z"
         const t = Math.min(r, 4)
         return "M" + (0.5 + t) + " 0.5H55.5L75.5 20.5V" + (91.5 - t) + "Q75.5 91.5 " + (75.5 - t) + " 91.5"
              + "H" + (0.5 + t) + "Q0.5 91.5 0.5 " + (91.5 - t) + "V" + (0.5 + t) + "Q0.5 0.5 " + (0.5 + t) + " 0.5Z"
-             + "M55.5 0.5V" + (20.5 - t) + "Q55.5 20.5 " + (55.5 + t) + " 20.5H75.5"
+    }
+    // The folded-down corner, lying on the page.
+    function foldPath(r) {
+        if (r <= 0)
+            return "M55.5 0.5V20.5H75.5Z"
+        const t = Math.min(r, 4)
+        return "M55.5 0.5V" + (20.5 - t) + "Q55.5 20.5 " + (55.5 + t) + " 20.5H75.5Z"
     }
 
     // A file with no picture of its own is a page in its kind's color with
@@ -450,6 +504,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 76; height: 92
                 preferredRendererType: Shape.CurveRenderer
+                antialiasing: true
                 ShapePath {
                     fillColor: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.06))
                     strokeColor: Qt.alpha(tile.kindColor, 0.45)
@@ -457,11 +512,20 @@ Item {
                     joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
                     PathSvg { path: tile.pagePath(tile.iconRadius) }
                 }
+                ShapePath {
+                    fillColor: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.2))
+                    strokeColor: Qt.alpha(tile.kindColor, 0.45)
+                    strokeWidth: 1
+                    joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
+                    PathSvg { path: tile.foldPath(tile.iconRadius) }
+                }
                 Glyph {
                     visible: name.length > 0
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.verticalCenterOffset: -2
+                    // A zip runs down from the page's top edge; the rest sit
+                    // just above the middle, clear of the badge.
+                    anchors.verticalCenterOffset: tile.kind === "archive" ? (52 - 92) / 2 : -2
                     name: Format.cardGlyph(tile.kind)
                     size: 52
                     scaled: false

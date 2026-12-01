@@ -11723,14 +11723,16 @@ private slots:
             } else if (c.symbolCard) {
                 QObject *standIn = tile->findChild<QObject *>("symbolStandIn");
                 QVERIFY2(standIn != nullptr, qPrintable(c.kind + " missing symbolStandIn"));
+                // An archive's zip runs down the card's own page.
+                const QString cardGlyph = c.kind == "archive" ? QString("page-archive") : c.glyph;
                 bool foundGlyph = false;
                 for (QQuickItem *child : standIn->findChildren<QQuickItem *>()) {
-                    if (child->property("name").toString() == c.glyph) {
+                    if (child->property("name").toString() == cardGlyph) {
                         foundGlyph = true;
                         break;
                     }
                 }
-                QVERIFY2(foundGlyph, qPrintable(c.kind + " symbolStandIn missing glyph " + c.glyph));
+                QVERIFY2(foundGlyph, qPrintable(c.kind + " symbolStandIn missing glyph " + cardGlyph));
             }
         }
 

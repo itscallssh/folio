@@ -122,8 +122,8 @@ function kindGlyph(kind) {
     case "image": return "pictures"
     case "video": return "videos"
     case "audio": return "music"
-    case "pdf": return "pdf"
     case "text": return "text"
+    case "pdf":
     case "document": return "documents"
     case "code": return "code"
     case "archive": return "archive"
@@ -143,8 +143,8 @@ function kindGlyph(kind) {
 // no known kind is the blank page with its extension.
 function cardGlyph(kind) {
     switch (kind) {
-    case "pdf": return "page-pdf"
     case "text": return "page-text"
+    case "archive": return "page-archive"
     case "document": return "page-document"
     case "other": return ""
     default: return kindGlyph(kind)
