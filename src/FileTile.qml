@@ -473,25 +473,7 @@ Item {
         }
     }
 
-    // A file's outline: a page with its top corner cut where it folds,
-    // rounded like the folders on themes that round windows. The fold
-    // itself is its own closed shape (see foldPath), so each fills whole.
-    function pagePath(r) {
-        if (r <= 0)
-            return "M0.5 0.5H55.5L75.5 20.5V91.5H0.5Z"
-        const t = Math.min(r, 4)
-        return "M" + (0.5 + t) + " 0.5H55.5L75.5 20.5V" + (91.5 - t) + "Q75.5 91.5 " + (75.5 - t) + " 91.5"
-             + "H" + (0.5 + t) + "Q0.5 91.5 0.5 " + (91.5 - t) + "V" + (0.5 + t) + "Q0.5 0.5 " + (0.5 + t) + " 0.5Z"
-    }
-    // The folded-down corner, lying on the page.
-    function foldPath(r) {
-        if (r <= 0)
-            return "M55.5 0.5V20.5H75.5Z"
-        const t = Math.min(r, 4)
-        return "M55.5 0.5V" + (20.5 - t) + "Q55.5 20.5 " + (55.5 + t) + " 20.5H75.5Z"
-    }
-
-    // A file with no picture of its own is a page in its kind's color with
+    // A file with no picture of its own is a card in its kind's color with
     // the kind's glyph and the extension on it: one shape for every format,
     // so the grid reads evenly and the glyph says what each one is.
     Component {
@@ -499,26 +481,14 @@ Item {
 
         Item {
             objectName: tile.textPage ? "pageStandIn" : "symbolStandIn"
-            Shape {
+            Rectangle {
                 id: card
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 76; height: 92
-                preferredRendererType: Shape.CurveRenderer
-                antialiasing: true
-                ShapePath {
-                    fillColor: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.06))
-                    strokeColor: Qt.alpha(tile.kindColor, 0.45)
-                    strokeWidth: 1
-                    joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
-                    PathSvg { path: tile.pagePath(tile.iconRadius) }
-                }
-                ShapePath {
-                    fillColor: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.2))
-                    strokeColor: Qt.alpha(tile.kindColor, 0.45)
-                    strokeWidth: 1
-                    joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
-                    PathSvg { path: tile.foldPath(tile.iconRadius) }
-                }
+                color: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.06))
+                border.width: 1
+                border.color: Qt.alpha(tile.kindColor, 0.45)
+                radius: tile.iconRadius
                 Glyph {
                     visible: name.length > 0
                     anchors.horizontalCenter: parent.horizontalCenter
