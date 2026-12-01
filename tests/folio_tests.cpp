@@ -11734,6 +11734,20 @@ private slots:
             }
         }
 
+        // A document is drawn as the same paper card, showing what's on its
+        // page rather than a page within the page.
+        for (const Case &c : cases) {
+            if (c.kind != "document")
+                continue;
+            const auto tile = makeTile(c);
+            QObject *standIn = tile->findChild<QObject *>("symbolStandIn");
+            QVERIFY2(standIn != nullptr, "document missing symbolStandIn");
+            bool foundGlyph = false;
+            for (QQuickItem *child : standIn->findChildren<QQuickItem *>())
+                foundGlyph = foundGlyph || child->property("name").toString() == "page-document";
+            QVERIFY(foundGlyph);
+        }
+
         // 3. Backend::describe() and PreviewPane still preview code and CSV as text,
         //    and resolve the matching hero glyph for non-listed file types.
         backend.describe({{"path", pyFile}, {"kind", "code"}, {"mime", "text/x-python"},
