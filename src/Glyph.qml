@@ -96,8 +96,7 @@ Item {
         case "font": return "M5.5 20L12 4l6.5 16M7.5 15h9M4 20h3.5M16.5 20h3.5"
         case "database": return "M4.5 6.5a7.5 2.5 0 1 0 15 0a7.5 2.5 0 1 0 -15 0M4.5 6.5v11M19.5 6.5v11M4.5 12a7.5 2.5 0 0 0 15 0M4.5 17.5a7.5 2.5 0 0 0 15 0"
         case "package": return "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"
-        // An app's window: its title bar and the buttons on it.
-        case "executable": return box(3, 4, 18, 16, r) + "M3 8.5h18" + circle(6, 6.25, 0.4) + circle(8.5, 6.25, 0.4)
+        case "executable": return box(3, 4, 18, 16, r) + "M7 10l3 2.5L7 15M12 15h5"
         case "recent": return circle(12, 12, 9) + "M12 7v5l3 2"
         case "trash": return "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"
         case "drive": return box(3, 6, 18, 12, r) + "M7 14h2"

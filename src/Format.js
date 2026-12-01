@@ -155,6 +155,21 @@ function cardGlyph(kind) {
 // tiles and previews tell kinds apart the same way. A library can't see
 // context properties, so callers pass the theme.
 function kindColor(kind, theme) {
+    return apartFromFolders(paletteColor(kind, theme), theme)
+}
+
+// Folders are drawn in the accent, so a file whose kind's color lands on
+// the accent's hue (a theme whose green is amber, say) is drawn in the text
+// color instead, and never reads as a folder.
+function apartFromFolders(color, theme) {
+    const accent = theme.accent
+    if (color.hsvSaturation < 0.25 || accent.hsvSaturation < 0.25)
+        return color
+    const apart = Math.abs(color.hsvHue - accent.hsvHue)
+    return Math.min(apart, 1 - apart) < 0.07 ? theme.foreground : color
+}
+
+function paletteColor(kind, theme) {
     switch (kind) {
     case "pdf": return theme.red
     case "text":
