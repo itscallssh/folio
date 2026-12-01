@@ -158,15 +158,30 @@ function kindColor(kind, theme) {
     return apartFromFolders(paletteColor(kind, theme), theme)
 }
 
-// Folders are drawn in the accent, so a file whose kind's color lands on
-// the accent's hue (a theme whose green is amber, say) is drawn in the text
-// color instead, and never reads as a folder.
+// Folders are drawn in the accent, so a kind whose color lands on the
+// accent's hue (a theme whose green is amber, say) takes the nearest color
+// of the theme's palette that doesn't, and never reads as a folder. A theme
+// with no color apart from the accent keeps the kind's own.
 function apartFromFolders(color, theme) {
+    if (!nearAccent(color, theme))
+        return color
+    const ring = [theme.red, theme.orange, theme.yellow, theme.green, theme.cyan, theme.blue, theme.magenta]
+    const start = Math.max(0, ring.findIndex(c => Qt.colorEqual(c, color)))
+    // Nearest neighbors first, one way then the other.
+    for (let step = 1; step < ring.length; ++step) {
+        const next = ring[(start + (step % 2 ? 1 : -1) * Math.ceil(step / 2) + ring.length) % ring.length]
+        if (next.hsvSaturation >= 0.25 && !nearAccent(next, theme))
+            return next
+    }
+    return color
+}
+
+function nearAccent(color, theme) {
     const accent = theme.accent
     if (color.hsvSaturation < 0.25 || accent.hsvSaturation < 0.25)
-        return color
+        return false
     const apart = Math.abs(color.hsvHue - accent.hsvHue)
-    return Math.min(apart, 1 - apart) < 0.07 ? theme.foreground : color
+    return Math.min(apart, 1 - apart) < 0.05
 }
 
 function paletteColor(kind, theme) {

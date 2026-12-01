@@ -486,8 +486,12 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 76; height: 92
                 color: Qt.tint(theme.lighterBackground, Qt.alpha(tile.kindColor, 0.06))
-                border.width: 1
-                border.color: Qt.alpha(tile.kindColor, 0.45)
+                // The art is scaled by the zoom, so a 1-unit border can land
+                // between pixels and drop out on one side; keep it a whole
+                // pixel on screen and smooth, so all four sides show.
+                border.width: Math.max(1, 1 / tile.zoom)
+                border.color: Qt.alpha(tile.kindColor, 0.55)
+                antialiasing: true
                 radius: tile.iconRadius
                 Glyph {
                     visible: name.length > 0
