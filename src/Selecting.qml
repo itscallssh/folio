@@ -3,7 +3,9 @@ import QtQuick
 // How a view selects, shared by the grid, the list and the column view:
 // click selects one, Shift+click or Shift+arrows a range from the anchor,
 // Ctrl+click or Alt+click adds or removes one, and moving the cursor with the
-// arrows selects what it lands on. The selection itself lives in the folder model.
+// arrows selects what it lands on. Ctrl+arrows move the cursor alone, leaving
+// the selection as it is, and Ctrl+Space then adds or removes the item under
+// it. The selection itself lives in the folder model.
 QtObject {
     id: selecting
 
@@ -122,12 +124,50 @@ QtObject {
         return true
     }
 
-    // Plain ↑ / ↓ moves the cursor in a list; Shift+↑ / ↓ extends the
-    // selection. Ctrl/Alt/Meta combos (e.g. Alt+Up) are left alone.
-    function stepList(event) {
-        if (event.modifiers & commandModifiers)
+    // Ctrl alone (Shift, Alt and Meta not held): the keys that pick items
+    // one by one from the keyboard, as other file managers have them.
+    function ctrlOnly(event) {
+        return (event.modifiers & (commandModifiers | Qt.ShiftModifier)) === Qt.ControlModifier
+    }
+
+    // Ctrl+arrow, `step` items on: moves the cursor without touching the
+    // selection. With no cursor (let go of by a click on empty space) the
+    // key is left alone, as it was before.
+    function moveBy(event, step) {
+        if (view.currentIndex < 0 || view.count === 0)
             return false
+        event.accepted = true
+        const index = view.currentIndex + step
+        if (index < 0 || index >= view.count)
+            return true
+        moveTo(index)
+        view.positionViewAtIndex(index, ListView.Contain)
+        return true
+    }
+
+    // Ctrl+Space adds the cursor's item to the selection, or takes it out,
+    // and makes it the anchor a Shift range starts from. Returns whether
+    // the key was it.
+    function toggleAtCursor(event) {
+        if (event.key !== Qt.Key_Space || !ctrlOnly(event))
+            return false
+        event.accepted = true
+        if (view.currentIndex < 0)
+            return true
+        backend.folder.toggleSelected(view.currentIndex)
+        setAnchor(view.currentIndex)
+        return true
+    }
+
+    // Plain ↑ / ↓ moves the cursor in a list; Shift+↑ / ↓ extends the
+    // selection; Ctrl+↑ / ↓ moves the cursor alone. Alt/Meta combos
+    // (e.g. Alt+Up) are left alone.
+    function stepList(event) {
         if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
+            return false
+        if (ctrlOnly(event))
+            return moveBy(event, event.key === Qt.Key_Up ? -1 : 1)
+        if (event.modifiers & commandModifiers)
             return false
         if (event.modifiers & Qt.ShiftModifier)
             return extendBy(event, event.key === Qt.Key_Up ? -1 : 1)
@@ -140,12 +180,19 @@ QtObject {
     }
 
     // Plain arrows move the cursor across a grid; Shift+arrows extend the
-    // selection. Ctrl/Alt/Meta combos (e.g. Alt+Left/Right/Up) are left alone.
+    // selection; Ctrl+arrows move the cursor alone. Alt/Meta combos
+    // (e.g. Alt+Left/Right/Up) are left alone.
     function stepGrid(event) {
-        if (event.modifiers & commandModifiers)
-            return false
         if (event.key !== Qt.Key_Left && event.key !== Qt.Key_Right
                 && event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
+            return false
+        if (ctrlOnly(event)) {
+            // Mirrored, the next item is to the left, as the plain arrows know.
+            const ahead = view.effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1
+            return moveBy(event, event.key === Qt.Key_Left ? -ahead : event.key === Qt.Key_Right ? ahead
+                                : event.key === Qt.Key_Up ? -view.columns : view.columns)
+        }
+        if (event.modifiers & commandModifiers)
             return false
         // With no cursor (after a click on empty space), Down starts at the
         // first item, not a row's width on from before it.

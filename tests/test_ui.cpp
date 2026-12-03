@@ -5365,10 +5365,10 @@ private slots:
         QCOMPARE(folder->selectedCount(), 1);
         QVERIFY(folder->get(0).value("isDir").toBool());
 
-        // Ctrl, Alt, and Meta arrow combos (with or without Shift) must not move
-        // the cursor, alter selection, expand a folder, navigate, or swallow the key.
+        // Alt and Meta arrow combos, and any of them with Shift (Ctrl+Shift too),
+        // must not move the cursor, alter selection, expand a folder, navigate,
+        // or swallow the key. Ctrl alone moves the cursor (checked below).
         const QList<Qt::KeyboardModifiers> blockedMods = {
-            Qt::ControlModifier,
             Qt::AltModifier,
             Qt::MetaModifier,
             Qt::ControlModifier | Qt::ShiftModifier,
@@ -5380,6 +5380,20 @@ private slots:
         for (Qt::KeyboardModifiers mods : blockedMods) {
             for (Qt::Key key : arrows) {
                 QTest::keyClick(window, key, mods);
+                ++expectedParentArrows;
+                QCOMPARE(root->property("parentArrows").toInt(), expectedParentArrows);
+                QCOMPARE(root->property("cursor").toInt(), 0);
+                QCOMPARE(folder->selectedCount(), 1);
+                QVERIFY(!folder->isExpanded(0));
+                QCOMPARE(backend.path(), filesPath);
+            }
+        }
+
+        // In list and columns views, Ctrl+Left/Right don't step into or out of
+        // a folder either: Ctrl only moves the cursor up and down there.
+        if (viewType != QStringLiteral("FolderGrid")) {
+            for (Qt::Key key : { Qt::Key_Left, Qt::Key_Right }) {
+                QTest::keyClick(window, key, Qt::ControlModifier);
                 ++expectedParentArrows;
                 QCOMPARE(root->property("parentArrows").toInt(), expectedParentArrows);
                 QCOMPARE(root->property("cursor").toInt(), 0);
@@ -5519,21 +5533,27 @@ private slots:
         QTRY_COMPARE(backend.folder()->count(), 12);
         QVERIFY(QMetaObject::invokeMethod(pane, "focusView"));
 
-        // Move to a middle row where both Up and Down can move, then verify each
-        // Ctrl+arrow separately does not move the cursor or navigate.
+        // Move to a middle row where both Up and Down can move, then check that
+        // Ctrl+arrows move the cursor alone: the selection stays, and nothing
+        // navigates.
         QTest::keyClick(window, Qt::Key_Down);
         const int rowAfterDown = pane->property("currentIndex").toInt();
         QVERIFY(rowAfterDown > 0 && rowAfterDown < 11);
+        const QStringList selectedBefore = backend.folder()->selectedPaths();
+        QCOMPARE(selectedBefore.size(), 1);
         QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
-        QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
+        const int rowAfterCtrlDown = pane->property("currentIndex").toInt();
+        QVERIFY(rowAfterCtrlDown > rowAfterDown);
+        QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
         QTest::keyClick(window, Qt::Key_Up, Qt::ControlModifier);
         QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
+        QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
         QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
-        QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
         QCOMPARE(backend.path(), subPath);
         QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
         QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
         QCOMPARE(backend.path(), subPath);
+        QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
 
         // Alt+Left goes back, Alt+Right goes forward, and Alt+Up goes up.
         QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
@@ -5542,6 +5562,101 @@ private slots:
         QTRY_COMPARE(backend.path(), subPath);
         QTest::keyClick(window, Qt::Key_Up, Qt::AltModifier);
         QTRY_COMPARE(backend.path(), home.path());
+    }
+
+    void ctrlSpaceAddsTheCursorsItem_data()
+    {
+        QTest::addColumn<QString>("viewType");
+        QTest::newRow("columns") << QStringLiteral("FolderColumns");
+        QTest::newRow("list") << QStringLiteral("FolderList");
+        QTest::newRow("grid") << QStringLiteral("FolderGrid");
+    }
+
+    void ctrlSpaceAddsTheCursorsItem()
+    {
+        // Picking items that aren't next to each other from the keyboard:
+        // Ctrl+arrows move the cursor alone and Ctrl+Space adds or removes
+        // the item under it (#248).
+        QFETCH(QString, viewType);
+        QTemporaryDir home;
+        for (int i = 0; i < 6; ++i)
+            write(home.filePath(QString("file-%1.txt").arg(i)), "x");
+        Backend backend(home.path());
+        backend.navigate(home.path());
+        QTRY_COMPARE(backend.folder()->rowCount(), 6);
+
+        Theme theme(home.filePath("theme"));
+        FileOps fileOps;
+        Translator translator(home.filePath("language"), home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QmlTestHost host(&thumbnails);
+        host.setContextProperty("backend", &backend);
+        host.setContextProperty("theme", &theme);
+        host.setContextProperty("fileOps", &fileOps);
+        host.setContextProperty("translator", &translator);
+        host.setContextProperty("plugins", QVariantMap{{"views", QVariantMap{}}});
+
+        // One item a row in the grid too, so ↓ is the next item in every view.
+        QVERIFY2(host.loadData(QString(R"(
+            import QtQuick
+            Window {
+                width: viewWidth; height: 480; visible: true
+                readonly property int viewWidth: "%1" === "FolderGrid" ? 200 : 720
+                property alias cursor: folderView.currentIndex
+                %1 {
+                    id: folderView
+                    anchors.fill: parent
+                    Component.onCompleted: focusView()
+                }
+                function selectRow(row) { folderView.select(row, false) }
+            }
+        )").arg(viewType).toUtf8(), QUrl::fromLocalFile(sourceFolder() + "/CtrlSpaceTest.qml"), true),
+                 qPrintable(host.lastError));
+        QObject *root = host.root.get();
+        QQuickWindow *window = host.window;
+        FolderModel *folder = backend.folder();
+        auto names = [folder] {
+            QStringList list;
+            for (const QString &path : folder->selectedPaths())
+                list << QFileInfo(path).fileName();
+            list.sort();
+            return list;
+        };
+
+        QVERIFY(QMetaObject::invokeMethod(root, "selectRow", Q_ARG(QVariant, 0)));
+        QCOMPARE(names(), QStringList({"file-0.txt"}));
+
+        // Two down with Ctrl: the cursor moves, the selection doesn't.
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 2);
+        QCOMPARE(names(), QStringList({"file-0.txt"}));
+
+        // Ctrl+Space adds it, and doesn't open a preview or anything else.
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt"}));
+
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt", "file-4.txt"}));
+
+        // Again on the same item takes it out.
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt"}));
+
+        // Ctrl+↓ past the last item stays put.
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 5);
+        QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt"}));
+
+        // A plain arrow goes back to selecting what the cursor lands on.
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(root->property("cursor").toInt(), 4);
+        QCOMPARE(names(), QStringList({"file-4.txt"}));
+        QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
     }
 
     void pathBarSpacerAndSidebarFooterMargin()

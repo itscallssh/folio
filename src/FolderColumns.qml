@@ -525,7 +525,7 @@ FocusScope {
                 Band { view: here; rowHeight: view.rowHeight }
                 ColumnDrop { items: here; folder: backend.path }
 
-                Keys.onPressed: (event) => selecting.page(event) || selecting.stepList(event)
+                Keys.onPressed: (event) => selecting.page(event) || selecting.toggleAtCursor(event) || selecting.stepList(event)
                 // Into a folder is the way the columns grow: leftward, when
                 // mirrored.
                 Keys.onRightPressed: (event) => {
@@ -541,6 +541,7 @@ FocusScope {
                     width: here.width
                     chevron: true
                     current: selected
+                    cursor: ListView.isCurrentItem && !selected
                     onClicked: (modifiers) => {
                         if (view.resumeDoubleClick(modifiers, tapScenePosition))
                             return
