@@ -5545,11 +5545,21 @@ private slots:
         const int rowAfterCtrlDown = pane->property("currentIndex").toInt();
         QVERIFY(rowAfterCtrlDown > rowAfterDown);
         QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
+        // Ctrl+Space toggles the cursor's item without opening a preview.
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(backend.folder()->selectedCount(), 2);
+        QVERIFY(!backend.previewing());
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
+        QVERIFY(!backend.previewing());
         QTest::keyClick(window, Qt::Key_Up, Qt::ControlModifier);
         QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
         QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
         QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(pane->property("currentIndex").toInt(),
+                 mode == QStringLiteral("grid") ? rowAfterDown - 1 : rowAfterDown);
         QCOMPARE(backend.path(), subPath);
+        QCOMPARE(backend.folder()->selectedPaths(), selectedBefore);
         QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
         QCOMPARE(pane->property("currentIndex").toInt(), rowAfterDown);
         QCOMPARE(backend.path(), subPath);
@@ -5632,7 +5642,7 @@ private slots:
         QCOMPARE(root->property("cursor").toInt(), 2);
         QCOMPARE(names(), QStringList({"file-0.txt"}));
 
-        // Ctrl+Space adds it, and doesn't open a preview or anything else.
+        // Ctrl+Space adds the cursor's item to the selection.
         QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
         QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt"}));
 
@@ -5656,6 +5666,142 @@ private slots:
         QTest::keyClick(window, Qt::Key_Up);
         QCOMPARE(root->property("cursor").toInt(), 4);
         QCOMPARE(names(), QStringList({"file-4.txt"}));
+
+        // Ctrl+Space sets the Shift-range anchor to the cursor's item.
+        QVERIFY(QMetaObject::invokeMethod(root, "selectRow", Q_ARG(QVariant, 0)));
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(names(), QStringList({"file-0.txt", "file-2.txt"}));
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(root->property("cursor").toInt(), 3);
+        QCOMPARE(names(), QStringList({"file-2.txt", "file-3.txt"}));
+        QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
+    }
+
+    void ctrlArrowsMoveHorizontallyInMultiColumnGrid()
+    {
+        QTemporaryDir home;
+        for (int i = 0; i < 8; ++i)
+            write(home.filePath(QString("item-%1.txt").arg(i)), "x");
+        Backend backend(home.path());
+        backend.navigate(home.path());
+        QTRY_COMPARE(backend.folder()->rowCount(), 8);
+
+        Theme theme(home.filePath("theme"));
+        FileOps fileOps;
+        Translator translator(home.filePath("language"), home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QmlTestHost host(&thumbnails);
+        host.setContextProperty("backend", &backend);
+        host.setContextProperty("theme", &theme);
+        host.setContextProperty("fileOps", &fileOps);
+        host.setContextProperty("translator", &translator);
+        host.setContextProperty("plugins", QVariantMap{{"views", QVariantMap{}}});
+
+        QVERIFY2(host.loadData(R"(
+            import QtQuick
+            Window {
+                width: 720; height: 480; visible: true
+                property alias cursor: grid.currentIndex
+                property alias columns: grid.columns
+                FolderGrid {
+                    id: grid
+                    anchors.fill: parent
+                    Component.onCompleted: focusView()
+                }
+                function selectRow(row) { grid.select(row, false) }
+            }
+        )", QUrl::fromLocalFile(sourceFolder() + "/MultiColumnGridCtrlArrowsTest.qml"), true),
+                 qPrintable(host.lastError));
+        QObject *root = host.root.get();
+        QQuickWindow *window = host.window;
+        FolderModel *folder = backend.folder();
+        QVERIFY(root->property("columns").toInt() > 1);
+
+        auto names = [folder] {
+            QStringList list;
+            for (const QString &path : folder->selectedPaths())
+                list << QFileInfo(path).fileName();
+            list.sort();
+            return list;
+        };
+
+        QVERIFY(QMetaObject::invokeMethod(root, "selectRow", Q_ARG(QVariant, 0)));
+        QCOMPARE(names(), QStringList({"item-0.txt"}));
+
+        // Ctrl+Right steps across columns without changing the selection.
+        QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 2);
+        QCOMPARE(names(), QStringList({"item-0.txt"}));
+
+        // Ctrl+Space adds item 2; Ctrl+Left steps back without changing the selection.
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(names(), QStringList({"item-0.txt", "item-2.txt"}));
+        QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 1);
+        QCOMPARE(names(), QStringList({"item-0.txt", "item-2.txt"}));
+        QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 0);
+        // Ctrl+Left at index 0 stays put.
+        QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 0);
+        QCOMPARE(names(), QStringList({"item-0.txt", "item-2.txt"}));
+        QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
+    }
+
+    void pluginTileShowsCursorFrame()
+    {
+        QTemporaryDir home;
+        Backend backend(home.path());
+        Theme theme(home.filePath("theme"));
+        FileOps fileOps;
+        Translator translator(home.filePath("language"), home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QmlTestHost host(&thumbnails);
+        host.setContextProperty("backend", &backend);
+        host.setContextProperty("theme", &theme);
+        host.setContextProperty("fileOps", &fileOps);
+        host.setContextProperty("translator", &translator);
+
+        QVERIFY2(host.loadData(R"(
+            import QtQuick
+            Window {
+                width: 240; height: 240; visible: true
+                property alias tileCurrent: tile.current
+                property alias tileCursor: tile.cursor
+                FileTile {
+                    id: tile
+                    objectName: "pluginTile"
+                    anchors.fill: parent
+                    index: 0; name: "peer"; path: "plugin:tailnet/peer"
+                    isDir: false; kind: "item"; mime: ""; extension: "100.64.0.1"
+                    itemCount: 0; icon: "file"; size: 0; modified: new Date(0)
+                    selected: false; current: false; cursor: false
+                }
+            }
+        )", QUrl::fromLocalFile(sourceFolder() + "/PluginTileCursorFrameTest.qml"), true),
+                 qPrintable(host.lastError));
+
+        auto *tile = host.root->findChild<QQuickItem *>("pluginTile");
+        QVERIFY(tile);
+        auto *frame = tile->findChild<QQuickItem *>("selectionFrame");
+        QVERIFY(frame);
+        QVERIFY(!frame->isVisible());
+
+        // Keyboard cursor on an unselected plugin tile shows the thin accent frame.
+        host.root->setProperty("tileCursor", true);
+        QVERIFY(frame->isVisible());
+        QCOMPARE(frame->width(), 82.0);
+        QCOMPARE(frame->height(), 82.0);
+
+        // Selecting the plugin tile clears cursor and hides the frame.
+        host.root->setProperty("tileCurrent", true);
+        host.root->setProperty("tileCursor", false);
+        QVERIFY(!frame->isVisible());
         QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
     }
 

@@ -79,6 +79,8 @@ QtObject {
     // How many items Page Up and Page Down move by: a screenful, less one
     // row so the one paged from stays in sight.
     property int pageStep: 1
+    // Whether the view lays items out in a grid (arrows step in all four directions).
+    property bool grid: false
 
     // Modifiers reserved for window/pane shortcuts (Alt+Left/Right/Up/Home,
     // Ctrl+…, Meta+…); view navigation leaves combos with any of these alone.
@@ -114,11 +116,8 @@ QtObject {
         return true
     }
 
-    // Shift+arrow, `step` items on (0 for any other key): extends the
-    // selection from the anchor. Leaves Ctrl/Alt/Meta combos alone.
+    // Shift+arrow, `step` items on: extends the selection from the anchor.
     function extendBy(event, step) {
-        if ((event.modifiers & commandModifiers) || !(event.modifiers & Qt.ShiftModifier) || step === 0)
-            return false
         extendTo(view.currentIndex + step)
         event.accepted = true
         return true
@@ -165,13 +164,14 @@ QtObject {
     function stepList(event) {
         if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
             return false
+        const step = event.key === Qt.Key_Up ? -1 : 1
         if (ctrlOnly(event))
-            return moveBy(event, event.key === Qt.Key_Up ? -1 : 1)
+            return moveBy(event, step)
         if (event.modifiers & commandModifiers)
             return false
         if (event.modifiers & Qt.ShiftModifier)
-            return extendBy(event, event.key === Qt.Key_Up ? -1 : 1)
-        if (event.key === Qt.Key_Up)
+            return extendBy(event, step)
+        if (step < 0)
             view.decrementCurrentIndex()
         else
             view.incrementCurrentIndex()
@@ -186,12 +186,13 @@ QtObject {
         if (event.key !== Qt.Key_Left && event.key !== Qt.Key_Right
                 && event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
             return false
-        if (ctrlOnly(event)) {
-            // Mirrored, the next item is to the left, as the plain arrows know.
-            const ahead = view.effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1
-            return moveBy(event, event.key === Qt.Key_Left ? -ahead : event.key === Qt.Key_Right ? ahead
-                                : event.key === Qt.Key_Up ? -view.columns : view.columns)
-        }
+        // Mirrored, the next item is to the left, as the plain arrows know.
+        const ahead = view.effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1
+        const step = event.key === Qt.Key_Left ? -ahead
+                   : event.key === Qt.Key_Right ? ahead
+                   : event.key === Qt.Key_Up ? -view.columns : view.columns
+        if (ctrlOnly(event))
+            return moveBy(event, step)
         if (event.modifiers & commandModifiers)
             return false
         // With no cursor (after a click on empty space), Down starts at the
@@ -201,12 +202,8 @@ QtObject {
             event.accepted = true
             return true
         }
-        if (event.modifiers & Qt.ShiftModifier) {
-            // Mirrored, the next item is to the left, as the plain arrows know.
-            const ahead = view.effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1
-            return extendBy(event, event.key === Qt.Key_Left ? -ahead : event.key === Qt.Key_Right ? ahead
-                                 : event.key === Qt.Key_Up ? -view.columns : view.columns)
-        }
+        if (event.modifiers & Qt.ShiftModifier)
+            return extendBy(event, step)
         if (event.key === Qt.Key_Left)
             view.moveCurrentIndexLeft()
         else if (event.key === Qt.Key_Right)
@@ -217,6 +214,11 @@ QtObject {
             view.moveCurrentIndexDown()
         event.accepted = true
         return true
+    }
+
+    // Handles paging, Ctrl+Space selection toggling, and arrow navigation.
+    function handleKey(event) {
+        return page(event) || toggleAtCursor(event) || (grid ? stepGrid(event) : stepList(event))
     }
 
     // Extends from the anchor to where the cursor goes.

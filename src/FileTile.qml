@@ -220,7 +220,7 @@ Item {
                     : hover.hovered ? Qt.tint(theme.folderFill, Qt.alpha(theme.foreground, 0.06))
                     : theme.folderFill
                 strokeColor: tile.current || tile.cursor || tile.dropLit ? theme.accent : "transparent"
-                strokeWidth: tile.dropLit ? 2.5 : tile.cursor ? 1 : 1.5
+                strokeWidth: tile.dropLit ? 2.5 : tile.current ? 1.5 : 1
                 joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
                 PathSvg { path: tile.folderPath(tile.iconRadius) }
             }
@@ -335,7 +335,8 @@ Item {
 
         // A plugin's item is only its icon, so selecting it colors the icon
         // (and the name) rather than framing it: a frame would box in
-        // empty space.
+        // empty space. When the keyboard cursor lands on an unselected item,
+        // a thin accent frame shows where Ctrl+Space would act.
         Item {
             Glyph {
                 anchors.centerIn: parent
@@ -344,6 +345,17 @@ Item {
                 scaled: false
                 stroke: 1.2
                 color: tile.current ? theme.accent : hover.hovered ? tile.hoverColor : theme.foreground
+            }
+            Rectangle {
+                objectName: "selectionFrame"
+                visible: tile.cursor
+                anchors.centerIn: parent
+                width: 82
+                height: 82
+                color: "transparent"
+                border.width: 1
+                border.color: theme.accent
+                radius: tile.iconRadius > 0 ? tile.iconRadius + 3 : 0
             }
         }
     }
