@@ -128,8 +128,9 @@ Item {
                     maskSpreadAtMin: 1
                 }
                 asynchronous: true
-                // Pictures fill the square; a page (a PDF's) shows whole.
-                fillMode: row.kind === "image" || row.kind === "video" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                // A video's frame fills the square; a picture or a page (a
+                // PDF's) shows whole.
+                fillMode: row.kind === "video" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                 // A small picture of any file there's one of, as the tiles
                 // have; a text's opening lines would be unreadable this
                 // small, and folders and plugins' items keep their glyph.
