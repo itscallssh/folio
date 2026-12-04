@@ -229,10 +229,15 @@ Item {
         Item {
             // The picture is laid out at its own shape (cropped to fill for
             // video, fitted whole for pictures and pages), so its corners can
-            // round. A picture shows whole so an icon or a wide shot isn't cut.
+            // round. A picture fills one square, the same for every picture:
+            // whole on top, over a soft blur of itself filling the rest, so an
+            // icon, a banner and a tall shot line up with nothing cut.
             readonly property bool crop: tile.kind === "video"
+            readonly property bool squared: tile.kind === "image" && !tile.textPage
+            readonly property real side: height
+            readonly property size room: squared ? Qt.size(side, side) : Qt.size(width, height)
             readonly property size natural: thumb.implicitWidth > 0 ? Qt.size(thumb.implicitWidth, thumb.implicitHeight) : Qt.size(1, 1)
-            readonly property real fit: Math.min(width / natural.width, height / natural.height)
+            readonly property real fit: Math.min(room.width / natural.width, room.height / natural.height)
             Image {
                 id: thumb
                 width: parent.crop ? parent.width : parent.natural.width * parent.fit
@@ -267,6 +272,55 @@ Item {
                 layer.textureSize: thumb.layer.textureSize
             }
 
+            // Under the picture, a blur of itself fills its square. The blur
+            // is made a little past the square and cut at its edges, so they
+            // stay crisp rather than fading out.
+            Item {
+                id: backdrop
+                objectName: "pictureBackdrop"
+                z: -1
+                // A square picture covers it whole, so it's left out there
+                // (and a transparent icon gets no ghost of itself behind it).
+                visible: parent.squared && thumb.status === Image.Ready
+                         && Math.abs(parent.natural.width - parent.natural.height) > 1
+                width: parent.side
+                height: parent.side
+                x: (parent.width - width) / 2
+                clip: true
+                layer.enabled: visible && tile.iconRadius > 0
+                layer.effect: MultiEffect {
+                    maskEnabled: true
+                    maskSource: backdropMask
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1
+                }
+                Image {
+                    anchors.centerIn: parent
+                    width: parent.width + 48
+                    height: parent.height + 48
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    source: backdrop.visible ? thumb.source : ""
+                    layer.enabled: backdrop.visible
+                    layer.effect: MultiEffect {
+                        autoPaddingEnabled: false
+                        blurEnabled: true
+                        blur: 1
+                        blurMax: 32
+                        brightness: -0.18
+                        saturation: -0.1
+                    }
+                }
+            }
+            Rectangle {
+                id: backdropMask
+                width: backdrop.width
+                height: backdrop.height
+                radius: tile.iconRadius
+                visible: false
+                layer.enabled: backdrop.layer.enabled
+            }
+
             // Videos get a play mark over their frame, made when there is a frame: every other tile goes without its items.
             Loader {
                 anchors.centerIn: parent
@@ -290,11 +344,13 @@ Item {
                                : pageArt
             }
 
-            // Selection is a border on what's drawn, hugging it: the
-            // thumbnail at its painted size, the disc, the symbol card,
+            // Selection is a border on what's drawn, hugging it: a
+            // picture's square, the thumbnail at its painted size, the disc, the symbol card,
             // the page stand-in, or the box of the others.
             readonly property rect shown: {
                 const w = width, h = height
+                if (thumb.status === Image.Ready && squared)
+                    return Qt.rect(backdrop.x, backdrop.y, backdrop.width, backdrop.height)
                 if (thumb.status === Image.Ready)
                     return Qt.rect(thumb.x, thumb.y, thumb.width, thumb.height)
                 if (tile.kind === "audio" || tile.kind === "video")

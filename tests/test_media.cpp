@@ -1389,6 +1389,66 @@ private slots:
         QCOMPARE(steps(), 1);
     }
 
+    void picturesFillOneSquareWhole()
+    {
+        // A banner, a tall shot and an icon each fill one square of one size:
+        // whole on top, over a blur of itself, so their tiles line up evenly.
+        QTemporaryDir home;
+        struct Case { QString name; QSize size; };
+        const QList<Case> cases{{"banner.png", {400, 100}}, {"tall.png", {60, 240}}, {"icon.png", {48, 48}}};
+        for (const Case &c : cases) {
+            QImage image(c.size, QImage::Format_RGB32);
+            image.fill(Qt::green);
+            QVERIFY(image.save(home.filePath(c.name)));
+        }
+        Theme theme(home.filePath("theme"));
+        Backend backend(home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("translator", QVariantMap{{"language", "en"}});
+        engine.addImageProvider("thumb", new ThumbnailProvider(&thumbnails));
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\n"
+                          "FileTile {\n"
+                          "    width: 168; height: 192\n"
+                          "    function all(item) { return Array.from(item.children).reduce((found, child) => found.concat(all(child)), [item]) }\n"
+                          "    function picture() { return all(this).find(item => item.asynchronous === true) }\n"
+                          "    function card() { return all(this).find(item => item.objectName === 'pictureBackdrop') }\n"
+                          "    function status() { return picture().status }\n"
+                          "    function layout() {\n"
+                          "        const p = picture(), c = card()\n"
+                          "        return [c.visible, c.width, c.height, p.x >= c.x && p.y >= c.y && p.x + p.width <= c.x + c.width + 0.01\n"
+                          "                && p.y + p.height <= c.y + c.height + 0.01, Math.max(p.width, p.height)]\n"
+                          "    }\n"
+                          "}\n",
+                          QUrl::fromLocalFile(sourceFolder() + "/TilePictureSquareTest.qml"));
+        for (const Case &c : cases) {
+            const QString path = home.filePath(c.name);
+            std::unique_ptr<QObject> tile(component.createWithInitialProperties(
+                {{"index", 0}, {"name", c.name}, {"path", path}, {"isDir", false}, {"kind", "image"},
+                 {"mime", "image/png"}, {"extension", "PNG"}, {"itemCount", -1}, {"icon", QString()},
+                 {"size", 1}, {"modified", QFileInfo(path).lastModified()}, {"selected", false}}));
+            QVERIFY2(tile, qPrintable(component.errorString()));
+            const auto said = [&](const char *function) {
+                QVariant result;
+                QMetaObject::invokeMethod(tile.get(), function, Q_RETURN_ARG(QVariant, result));
+                return result;
+            };
+            QTRY_COMPARE_WITH_TIMEOUT(said("status").toInt(), 1, 5000);
+            const QVariantList layout = said("layout").toList();
+            // The blur shows only around a picture that isn't square itself.
+            QCOMPARE(layout.at(0).toBool(), c.size.width() != c.size.height());
+            // One square for every picture: the art's full 92 high.
+            QCOMPARE(layout.at(1).toReal(), 92.0);
+            QCOMPARE(layout.at(2).toReal(), 92.0);
+            // The picture lies wholly on it, its longer side spanning the square.
+            QVERIFY2(layout.at(3).toBool(), qPrintable(c.name));
+            QCOMPARE(layout.at(4).toReal(), 92.0);
+        }
+    }
+
     void tileMakesItsPlayMarkOnlyForAVideoWithAFrame()
     {
         // The play mark is made for a video whose frame is shown, and no other tile carries its items.
