@@ -192,9 +192,9 @@ QStringList ChooserRequest::answer(const QString &folder, const QStringList &pic
             if (directory ? info.isDir() : info.isFile())
                 paths << path;
         }
-        // The cursor always rests on some folder, so one under it isn't a
-        // choice: the answer is the folder shown, unless several are picked.
-        if (directory && !(multiple && paths.size() > 1))
+        // In directory mode an explicit folder selection is the choice. With
+        // nothing selected, choose the folder being shown instead.
+        if (directory && paths.isEmpty())
             return QFileInfo(folder).isDir() ? QStringList{folder} : QStringList{};
         return multiple ? paths : paths.mid(0, 1);
     }
@@ -310,41 +310,41 @@ void ChooserDialog::Close(const QDBusMessage &message) {
         message.createErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the caller can close its request")));
 }
 
-Chooser::Chooser(Windows *windows)
-    : QDBusAbstractAdaptor(windows), m_windows(windows), m_linger(std::make_unique<QEventLoopLocker>()) {
+Chooser::Chooser(QObject *parent, WindowsFactory windows)
+    : QDBusAbstractAdaptor(parent), m_windows(std::move(windows)), m_linger(std::make_unique<QEventLoopLocker>()) {
     m_idle.setSingleShot(true);
     m_idle.setInterval(60 * 1000);
     connect(&m_idle, &QTimer::timeout, this, [this] { m_linger.reset(); });
     m_idle.start();
 }
 
-bool Chooser::registerOn(Windows *windows) {
+bool Chooser::registerOn(QObject *object, WindowsFactory windows) {
     ChooserFilter::registerTypes();
     QDBusConnection bus = QDBusConnection::sessionBus();
-    new Chooser(windows);
+    new Chooser(object, std::move(windows));
     // The portal asks for the object's properties as soon as the name is
     // there, so the object comes first.
-    return bus.registerObject("/org/freedesktop/portal/desktop", windows)
+    return bus.registerObject("/org/freedesktop/portal/desktop", object)
            && bus.registerService("org.freedesktop.impl.portal.desktop.folio");
 }
 
-void Chooser::OpenFile(const QDBusObjectPath &handle, const QString &, const QString &, const QString &title,
+void Chooser::OpenFile(const QDBusObjectPath &handle, const QString &, const QString &parentWindow, const QString &title,
                        const QVariantMap &options, const QDBusMessage &message) {
-    open(ChooserRequest::Open, handle, title, options, message);
+    open(ChooserRequest::Open, handle, parentWindow, title, options, message);
 }
 
-void Chooser::SaveFile(const QDBusObjectPath &handle, const QString &, const QString &, const QString &title,
+void Chooser::SaveFile(const QDBusObjectPath &handle, const QString &, const QString &parentWindow, const QString &title,
                        const QVariantMap &options, const QDBusMessage &message) {
-    open(ChooserRequest::Save, handle, title, options, message);
+    open(ChooserRequest::Save, handle, parentWindow, title, options, message);
 }
 
-void Chooser::SaveFiles(const QDBusObjectPath &handle, const QString &, const QString &, const QString &title,
+void Chooser::SaveFiles(const QDBusObjectPath &handle, const QString &, const QString &parentWindow, const QString &title,
                         const QVariantMap &options, const QDBusMessage &message) {
-    open(ChooserRequest::SaveFiles, handle, title, options, message);
+    open(ChooserRequest::SaveFiles, handle, parentWindow, title, options, message);
 }
 
-void Chooser::open(ChooserRequest::Mode mode, const QDBusObjectPath &handle, const QString &title,
-                   const QVariantMap &options, const QDBusMessage &message) {
+void Chooser::open(ChooserRequest::Mode mode, const QDBusObjectPath &handle, const QString &parentWindow,
+                   const QString &title, const QVariantMap &options, const QDBusMessage &message) {
     // Answered once the dialog is, however that comes about.
     message.setDelayedReply(true);
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -361,8 +361,9 @@ void Chooser::open(ChooserRequest::Mode mode, const QDBusObjectPath &handle, con
     auto *dialog = new ChooserDialog(request, message.service(), [bus, message](uint response, const QVariantMap &results) mutable {
         bus.send(message.createReply(QVariantList{response, results}));
     });
-    Backend *backend = bus.registerObject(handle.path(), dialog, QDBusConnection::ExportScriptableSlots)
-                           ? m_windows->open(request.folder, {}, dialog)
+    Windows *windows = m_windows();
+    Backend *backend = windows && bus.registerObject(handle.path(), dialog, QDBusConnection::ExportScriptableSlots)
+                           ? windows->open(request.folder, {}, dialog, parentWindow)
                            : nullptr;
     if (!backend) {
         dialog->respond(2, {});

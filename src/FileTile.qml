@@ -26,9 +26,17 @@ Item {
     required property bool selected
 
     property bool current: false
+    // The keyboard's cursor on an item that isn't selected (moved there with
+    // Ctrl+arrows, or taken out with Ctrl+Space): a thin frame shows where
+    // Ctrl+Space would act.
+    property bool cursor: false
     // Cut and not yet pasted: its picture faded and its name in the colour of
     // a disabled menu entry.
     readonly property bool cut: fileOps.cutCount > 0 && fileOps.isCut(path)
+    // Pointer hover only shows during mouse navigation; the keyboard cursor
+    // frame only shows during keyboard navigation.
+    readonly property bool pointerHovered: hover.hovered && InputMode.pointer
+    readonly property bool showCursor: tile.cursor && InputMode.keyboard
 
     signal clicked(int modifiers)
     signal activated()
@@ -39,12 +47,22 @@ Item {
 
     // The badge and stand-in color for each kind, from the theme's palette.
     readonly property color kindColor: kind === "pdf" ? theme.red
-                                     : kind === "text" ? theme.blue
-                                     : kind === "audio" ? theme.magenta
-                                     : kind === "video" ? theme.orange
-                                     : kind === "archive" ? theme.yellow
-                                     : kind === "image" ? theme.cyan
+                                     : kind === "text" || kind === "document" ? theme.blue
+                                     : kind === "code" || kind === "image" || kind === "disc" || kind === "database" ? theme.cyan
+                                     : kind === "audio" || kind === "font" ? theme.magenta
+                                     : kind === "video" || kind === "presentation" ? theme.orange
+                                     : kind === "archive" || kind === "package" ? theme.yellow
+                                     : kind === "spreadsheet" || kind === "executable" ? theme.green
                                      : theme.secondaryForeground
+
+    readonly property bool textPage: backend.readsAsText(kind, mime)
+
+    // Non-document kinds without a real thumbnail show their own glyph card
+    // instead of mock text lines; text-readable spreadsheets (CSV/TSV) keep text pages.
+    readonly property bool symbolStandIn: !textPage && (kind === "archive" || kind === "spreadsheet"
+                                       || kind === "presentation" || kind === "font"
+                                       || kind === "database" || kind === "package"
+                                       || kind === "executable")
 
     // The art is drawn at 128×92 and scaled, so a zoom keeps its shapes;
     // the box around it takes the scaled size for the layout.
@@ -80,7 +98,6 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: parent.width - 28
         text: tile.name
-        textFormat: Text.PlainText
         color: tile.cut ? theme.secondaryForeground : tile.current ? theme.accent : theme.foreground
         size: 12
         horizontalAlignment: Text.AlignHCenter
@@ -117,35 +134,42 @@ Item {
     // A folder takes files dropped anywhere on its tile, picture or name,
     // lighting up while they hover: the view's own drop area refuses the
     // whole cell, so the tile has to take all of it.
-    DropArea {
+    readonly property bool dropLit: folderDrop.lit
+    ItemDrop {
         id: folderDrop
-        anchors.fill: parent
-        enabled: tile.isDir
-        keys: ["text/uri-list"]
-        onEntered: (drag) => { drag.accepted = fileOps.canDrop(drag.urls, tile.path) }
-        onDropped: (drop) => { fileOps.dropInto(drop.urls, tile.path); drop.accept(Qt.MoveAction) }
+        folder: tile.isDir ? tile.path : ""
+        onOpened: tile.activated()
     }
 
+    // The picture that follows the pointer while dragging; taken ahead of
+    // time because a drag can't wait for it.
+    property url dragImage
     DragPicture {
         id: dragPicture
-        // Cleared first: Qt (6.12) reloads a new picture at the size of the
-        // one before, which for a grab only warns ("Ignoring sourceSize").
-        onReady: { tile.Drag.imageSource = ""; tile.Drag.imageSource = url }
+        onReady: tile.dragImage = url
+    }
+
+    onZoomChanged: {
+        tile.dragImage = ""
+        if (hover.hovered)
+            dragPicture.capture(artBox)
     }
 
     HoverHandler {
         id: hover
-        // The picture that follows the pointer while dragging; taken ahead
-        // of time because a drag can't wait for it.
-        onHoveredChanged: if (hovered) dragPicture.capture(art)
+        onHoveredChanged: if (hovered) dragPicture.capture(artBox)
+    }
+    // Given another file by the grid, clear any previous drag picture and
+    // retake it if the pointer is still over this tile.
+    GridView.onReused: {
+        tile.dragImage = ""
+        if (hover.hovered)
+            dragPicture.capture(artBox)
     }
 
     // Dragging hands the file to whatever it lands on as a URI list: the
-    // sidebar pins a folder, other apps get the file.
-    Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction | Qt.LinkAction
-    Drag.hotSpot.x: tile.width / 2
-    Drag.hotSpot.y: 40
+    // sidebar pins a folder, other apps get the file. The window carries
+    // the drag (see FileDrag).
     // Presses take only the picture and name, the area the band hits (see
     // FolderGrid): the padding around them is empty space to start a band.
     Item {
@@ -160,17 +184,15 @@ Item {
             enabled: tile.kind !== "item"
             // Dragging a selected item takes the whole selection along. The list
             // is built as the drag starts, not again on every change of selection.
-            onActiveChanged: {
-                if (active)
-                    tile.Drag.mimeData = { "text/uri-list": fileOps.uriList(tile.selected && backend.folder.selectedCount > 1 ? backend.folder.selectedPaths() : [tile.path]) }
-                tile.Drag.active = active
-            }
+            onActiveChanged: if (active && tile.Window.window && tile.Window.window.drags)
+                tile.Window.window.drags.startItem(tile.path, tile.selected, tile.dragImage,
+                    Qt.point(artBox.width / 2, artBox.height / 2), backend.folder)
         }
 
         TapHandler {
             id: tap
             onTapped: tile.clicked(tap.point.modifiers)
-            onDoubleTapped: tile.activated()
+            onDoubleTapped: if (tap.point.modifiers === Qt.NoModifier) tile.activated()
         }
     }
 
@@ -198,11 +220,11 @@ Item {
             height: 92
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                fillColor: tile.current || folderDrop.containsDrag ? Qt.tint(theme.folderFill, Qt.alpha(theme.accent, 0.3))
-                    : hover.hovered ? Qt.tint(theme.folderFill, Qt.alpha(theme.foreground, 0.06))
+                fillColor: tile.current || tile.dropLit ? Qt.tint(theme.folderFill, Qt.alpha(theme.accent, 0.3))
+                    : tile.pointerHovered ? Qt.tint(theme.folderFill, Qt.alpha(theme.foreground, 0.06))
                     : theme.folderFill
-                strokeColor: tile.current || folderDrop.containsDrag ? theme.accent : "transparent"
-                strokeWidth: folderDrop.containsDrag ? 2.5 : 1.5
+                strokeColor: tile.current || tile.showCursor || tile.dropLit ? theme.accent : "transparent"
+                strokeWidth: tile.dropLit ? 2.5 : tile.current ? 1.5 : 1
                 joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
                 PathSvg { path: tile.folderPath(tile.iconRadius) }
             }
@@ -214,8 +236,9 @@ Item {
 
         Item {
             // The picture is laid out at its own shape (cropped to fill for
-            // photos and video, fitted for pages), so its corners can round.
-            readonly property bool crop: tile.kind === "image" || tile.kind === "video"
+            // video, fitted whole for pictures and pages), so its corners can
+            // round. A picture shows whole so an icon or a wide shot isn't cut.
+            readonly property bool crop: tile.kind === "video"
             readonly property size natural: thumb.implicitWidth > 0 ? Qt.size(thumb.implicitWidth, thumb.implicitHeight) : Qt.size(1, 1)
             readonly property real fit: Math.min(width / natural.width, height / natural.height)
             Image {
@@ -226,8 +249,9 @@ Item {
                 y: (parent.height - height) / 2
                 asynchronous: true
                 fillMode: parent.crop ? Image.PreserveAspectCrop : Image.Stretch
-                source: tile.kind === "text" ? Format.page(tile.path, tile.zoom > 1 ? 512 : 256, tile.modified, theme.lighterBackground, theme.foreground)
-                                              : Format.thumb(tile.path, tile.mime, tile.zoom > 1 ? 512 : 256, tile.modified)
+                source: tile.textPage
+                        ? Format.page(tile.path, tile.zoom > 1 ? 512 : 256, tile.modified, theme.lighterBackground, theme.foreground)
+                        : Format.thumb(tile.path, tile.mime, tile.zoom > 1 ? 512 : 256, tile.modified)
                 visible: status === Image.Ready
                 layer.enabled: tile.iconRadius > 0 && status === Image.Ready
                 // The layer is drawn before the zoom scales it, so it's made
@@ -247,7 +271,7 @@ Item {
                 height: thumb.height
                 radius: tile.iconRadius
                 visible: false
-                layer.enabled: true
+                layer.enabled: thumb.layer.enabled
                 layer.textureSize: thumb.layer.textureSize
             }
 
@@ -259,7 +283,7 @@ Item {
                     width: 30; height: 30
                     radius: Math.min(4, theme.radius)
                     color: Qt.alpha(theme.darkBackground, 0.75)
-                    Glyph { anchors.centerIn: parent; name: "play"; size: 16; color: theme.brightForeground }
+                    Glyph { anchors.centerIn: parent; name: "play"; size: 16; scaled: false; color: theme.brightForeground }
                 }
             }
 
@@ -267,30 +291,41 @@ Item {
             Loader {
                 anchors.fill: parent
                 active: thumb.status !== Image.Ready
-                sourceComponent: tile.kind === "audio" ? waveArt : tile.kind === "video" ? reelArt : pageArt
+                sourceComponent: tile.kind === "audio" ? waveArt
+                               : tile.kind === "video" ? reelArt
+                               : tile.kind === "disc" ? discArt
+                               : tile.symbolStandIn ? symbolArt
+                               : pageArt
             }
 
             // Selection is a border on what's drawn, hugging it: the
-            // thumbnail at its painted size, the page stand-in, or the box
-            // of the others.
+            // thumbnail at its painted size, the disc, the symbol card,
+            // the page stand-in, or the box of the others.
             readonly property rect shown: {
                 const w = width, h = height
                 if (thumb.status === Image.Ready)
                     return Qt.rect(thumb.x, thumb.y, thumb.width, thumb.height)
                 if (tile.kind === "audio" || tile.kind === "video")
                     return Qt.rect(0, 0, w, h)
+                if (tile.kind === "disc")
+                    return Qt.rect((w - 88) / 2, (h - 88) / 2, 88, 88)
+                if (tile.symbolStandIn)
+                    return Qt.rect((w - 84) / 2, 0, 84, h)
                 return Qt.rect((w - 66) / 2, 0, 66, h)
             }
             Rectangle {
-                visible: tile.current || hover.hovered
+                objectName: "selectionFrame"
+                visible: tile.current || tile.showCursor || tile.pointerHovered
                 x: parent.shown.x - 3
                 y: parent.shown.y - 3
                 width: parent.shown.width + 6
                 height: parent.shown.height + 6
                 color: "transparent"
                 border.width: tile.current ? 2 : 1
-                border.color: tile.current ? theme.accent : Qt.alpha(theme.foreground, 0.2)
-                radius: tile.iconRadius > 0 ? tile.iconRadius + 3 : 0
+                border.color: tile.current || tile.showCursor ? theme.accent : Qt.alpha(theme.foreground, 0.2)
+                radius: thumb.status !== Image.Ready && tile.kind === "disc"
+                        ? width / 2
+                        : tile.iconRadius > 0 ? tile.iconRadius + 3 : 0
             }
         }
     }
@@ -305,15 +340,45 @@ Item {
 
         // A plugin's item is only its icon, so selecting it colors the icon
         // (and the name) rather than framing it: a frame would box in
-        // empty space.
+        // empty space. When the keyboard cursor lands on an unselected item,
+        // a thin accent frame shows where Ctrl+Space would act.
         Item {
             Glyph {
                 anchors.centerIn: parent
                 name: tile.icon
                 size: 76
+                scaled: false
                 stroke: 1.2
-                color: tile.current ? theme.accent : hover.hovered ? tile.hoverColor : theme.foreground
+                color: tile.current ? theme.accent : tile.pointerHovered ? tile.hoverColor : theme.foreground
             }
+            Rectangle {
+                objectName: "selectionFrame"
+                visible: tile.showCursor
+                anchors.centerIn: parent
+                width: 82
+                height: 82
+                color: "transparent"
+                border.width: 1
+                border.color: theme.accent
+                radius: tile.iconRadius > 0 ? tile.iconRadius + 3 : 0
+            }
+        }
+    }
+
+    component ExtBadge: Rectangle {
+        visible: tile.extension.length > 0
+        width: badgeText.implicitWidth + 8
+        height: badgeText.implicitHeight + 2
+        color: tile.kindColor
+        Text {
+            id: badgeText
+            anchors.centerIn: parent
+            text: tile.extension.slice(0, 4)
+            textFormat: Text.PlainText
+            font.family: theme.fontFamily
+            font.pixelSize: 9
+            font.bold: true
+            color: theme.background
         }
     }
 
@@ -337,16 +402,7 @@ Item {
                 Rectangle { x: 9; y: 45; width: 48; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
                 Rectangle { x: 9; y: 53; width: 30; height: 2; color: Qt.alpha(theme.foreground, 0.3) }
             }
-            Rectangle {
-                visible: tile.extension.length > 0
-                anchors.left: page.left
-                anchors.bottom: page.bottom
-                anchors.bottomMargin: 6
-                width: badge.implicitWidth + 8
-                height: badge.implicitHeight + 2
-                color: tile.kindColor
-                FolioText { id: badge; anchors.centerIn: parent; text: tile.extension.slice(0, 4); textFormat: Text.PlainText; size: 9; font.bold: true; color: theme.background }
-            }
+            ExtBadge { anchors.left: page.left; anchors.bottom: page.bottom; anchors.bottomMargin: 6 }
         }
     }
 
@@ -376,7 +432,7 @@ Item {
                     }
                 }
             }
-            FolioText { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: tile.extension; textFormat: Text.PlainText; size: 9; color: theme.secondaryForeground }
+            Text { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: tile.extension; textFormat: Text.PlainText; font.family: theme.fontFamily; font.pixelSize: 9; color: theme.secondaryForeground }
         }
     }
 
@@ -386,7 +442,90 @@ Item {
         Rectangle {
             color: theme.darkBackground
             radius: tile.iconRadius
-            Glyph { anchors.centerIn: parent; name: "play"; size: 22; color: tile.kindColor }
+            Glyph { anchors.centerIn: parent; name: "play"; size: 22; scaled: false; color: tile.kindColor }
+        }
+    }
+
+    // A circular optical disc stand-in for ISO and disk images, with inner hub,
+    // spindle hole, specular highlight arcs and extension badge.
+    Component {
+        id: discArt
+
+        Item {
+            objectName: "discStandIn"
+            Rectangle {
+                id: disc
+                anchors.centerIn: parent
+                width: 88; height: 88
+                radius: 44
+                color: theme.lighterBackground
+                border.width: 1.5
+                border.color: Qt.alpha(tile.kindColor, 0.55)
+
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: Qt.alpha(tile.kindColor, 0.45)
+                        fillColor: "transparent"
+                        strokeWidth: 2
+                        capStyle: ShapePath.RoundCap
+                        PathSvg { path: "M17.1 41.6A27 27 0 0 1 32.6 19.5M70.6 39.3A27 27 0 0 1 63.1 63.1" }
+                    }
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 32; height: 32
+                    radius: 16
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Qt.alpha(tile.kindColor, 0.45)
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 16; height: 16
+                    radius: 8
+                    color: theme.background
+                    border.width: 1.5
+                    border.color: Qt.alpha(theme.foreground, 0.22)
+                }
+            }
+            ExtBadge {
+                anchors.horizontalCenter: disc.horizontalCenter
+                anchors.bottom: disc.bottom
+                anchors.bottomMargin: 7
+                radius: Math.min(2, tile.iconRadius)
+            }
+        }
+    }
+
+    // A framed symbol card with the kind's glyph and extension badge, for
+    // archives, spreadsheets, presentations, fonts, databases, packages and binaries.
+    Component {
+        id: symbolArt
+
+        Item {
+            objectName: "symbolStandIn"
+            Rectangle {
+                id: card
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 84; height: 92
+                color: theme.lighterBackground
+                border.width: 1
+                border.color: Qt.alpha(theme.foreground, 0.16)
+                radius: tile.iconRadius
+                Glyph {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: tile.extension.length > 0 ? -8 : 0
+                    name: Format.kindGlyph(tile.kind)
+                    size: 40
+                    scaled: false
+                    stroke: 1.4
+                    color: tile.kindColor
+                }
+            }
+            ExtBadge { anchors.left: card.left; anchors.bottom: card.bottom; anchors.bottomMargin: 6 }
         }
     }
 }

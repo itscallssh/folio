@@ -23,6 +23,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor secondaryForeground READ secondaryForeground NOTIFY changed)
     Q_PROPERTY(QColor red READ red NOTIFY changed)
     Q_PROPERTY(QColor yellow READ yellow NOTIFY changed)
+    Q_PROPERTY(QColor green READ green NOTIFY changed)
     Q_PROPERTY(QColor blue READ blue NOTIFY changed)
     Q_PROPERTY(QColor magenta READ magenta NOTIFY changed)
     Q_PROPERTY(QColor cyan READ cyan NOTIFY changed)
@@ -51,35 +52,40 @@ public:
     ~Theme() override;
 
     QColor accent() const { return color("accent"); }
-    QColor accentForeground() const;
+    QColor accentForeground() const { return m_accentForeground; }
     QColor background() const { return color("background"); }
     QColor darkBackground() const { return color("dark_background"); }
-    QColor lighterBackground() const;
+    QColor lighterBackground() const { return m_lighterBackground; }
     QColor foreground() const { return color("foreground"); }
     QColor brightForeground() const { return color("bright_foreground"); }
-    QColor secondaryForeground() const;
+    QColor secondaryForeground() const { return m_secondaryForeground; }
     QColor red() const { return color("red"); }
     QColor yellow() const { return color("yellow"); }
+    QColor green() const { return color("green"); }
     QColor blue() const { return color("blue"); }
     QColor magenta() const { return color("magenta"); }
     QColor cyan() const { return color("cyan"); }
     QColor orange() const { return color("orange"); }
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
-    QColor tooltipBackground() const;
-    QColor tooltipForeground() const;
-    QColor folderFill() const;
+    QColor tooltipBackground() const { return m_tooltipBackground; }
+    QColor tooltipForeground() const { return m_tooltipForeground; }
+    QColor folderFill() const { return m_folderFill; }
     QString fontFamily() const { return m_fontFamily; }
     qreal textScale() const { return m_textScale; }
 
     // Follows the system's fixed-width font from now on, as the application's
     // font and through fontFamily and textScale: when the platform theme says
-    // it changed (qtengine's font or size), and when fontconfig's own choice
-    // of it does (omarchy-font-set rewrites ~/.config/fontconfig/fonts.conf).
+    // it changed (qtengine's font or size), when fontconfig's own choice of it
+    // does (omarchy-font-set rewrites ~/.config/fontconfig/fonts.conf), when
+    // Omarchy's display text size changes (~/.config/omarchy/shell.toml).
     void followSystemFont();
     // How much to scale text drawn for Omarchy's default size (11pt) to show
     // it at `points`, kept to what Folio's layout holds.
     static qreal textScaleFor(qreal points);
+    // Text scale from an Omarchy shell.toml (`[font] base-size`, anchored at
+    // 12px = 1.0), clamped to Folio's layout range, or 0 when unset.
+    static qreal shellTextScale(const QString &shellConfig);
     // The family fontconfig gives for `family` (an alias like monospace) as
     // its configuration says now, or `family` when it gives none.
     static QString resolveFamily(const QString &family);
@@ -90,14 +96,23 @@ signals:
 
 private:
     QColor color(const QString &key) const;
+    void recomputeColors();
     void reload();
     void refreshRounding();
-    void readSystemFont();
+    void watchFontConfigs(const QString &rearmPrefix = {});
+    qreal effectiveTextScale(qreal fixedPoints) const;
+    void readSystemFont(bool reloadConfig = true);
     bool eventFilter(QObject *watched, QEvent *event) override;
 
     QString m_directory;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
+    QColor m_lighterBackground;
+    QColor m_accentForeground;
+    QColor m_secondaryForeground;
+    QColor m_tooltipBackground;
+    QColor m_tooltipForeground;
+    QColor m_folderFill;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     QString m_hyprctl;
@@ -107,7 +122,11 @@ private:
     bool m_roundingAgain = false;
     QLocalSocket m_events;
     QString m_fontFamily;
+    // The fixed font's family as last asked for, and what it resolved to.
+    QString m_requestedFamily, m_resolvedFamily;
     qreal m_textScale = 1;
+    bool m_followingFont = false;
+    bool m_reloadFontconfig = false;
     QFileSystemWatcher m_fontWatcher;
     QTimer m_fontDebounce;
 };

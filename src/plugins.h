@@ -47,8 +47,12 @@ class Plugins : public QObject {
 public:
     // An entry in the right-click menu: at its top level, or under Share.
     struct Action {
+        struct Target {
+            QString id, name;
+        };
         QString id, label, busy;
         QStringList command, under, types;
+        QList<Target> targets;
         bool share = false, toItems = false, files = false, single = false, detach = false;
     };
     struct Manifest {
@@ -207,6 +211,8 @@ private:
     QVariantMap itemMap(const Manifest &plugin, const Item &item) const;
     // Runs a plugin's details command for `path`, for those waiting on `key`.
     void ask(const Manifest &plugin, const QString &path, const QString &key);
+    // Returns the per-plugin atomic generation token checked by queued workers.
+    std::shared_ptr<std::atomic<quint64>> detailsGeneration(const QString &plugin);
     // Forgets what one plugin's details commands said, or every plugin's.
     void forgetDetails(const QString &plugin);
     // Runs an action, one at a time per `key`; later ones wait their turn.
@@ -237,7 +243,7 @@ private:
     };
     QHash<QString, QJsonArray> m_details;
     QHash<QString, QList<Asker>> m_asking;
-    QHash<QString, quint64> m_detailsGeneration;
+    QHash<QString, std::shared_ptr<std::atomic<quint64>>> m_detailsGeneration;
     QHash<QString, QTimer *> m_timers;
     QHash<QString, QList<std::function<void()>>> m_queue;
     QVariantList m_sections;

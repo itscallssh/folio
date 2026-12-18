@@ -1,29 +1,32 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
-// The breadcrumb path from the left edge; view buttons on the right. Back and
-// forward are keys (Alt+← / Alt+→) and the mouse's thumb buttons.
+// The breadcrumb path from the left edge; its folders take dropped
+// files. Back and forward sit at the right end (and remain available on
+// Alt+← / Alt+→ and the mouse's thumb buttons). The buttons for how a folder
+// is shown are at the foot of the sidebar, clear of a titlebar's own.
 Rectangle {
     id: bar
 
-    property string viewMode: "grid"
     // Ctrl+L: the path as text to edit. Enter goes there (or connects to a
     // server's address), Escape cancels, Tab completes a folder name.
     property bool editing: false
     // The right pane of a split has a close button (Ctrl+W).
     property bool closable: false
+    // Hide back/forward when a narrow pane at large text scale needs the room
+    // for the path and close button; Alt+← / Alt+→ still work.
+    readonly property bool showNav: width >= Math.round((closable ? 180 : 120) * theme.textScale)
     signal closeRequested()
-    // The window's last bar has a quiet ? before its buttons, for finding the
-    // shortcuts without knowing the key that shows them.
-    property bool showsHelp: false
-    signal helpRequested()
-    signal cycleView()
     signal editDone()
 
     function editPath() {
-        pathField.text = backend.typedPath()
-        editing = true
+        searchDelay.stop()
+        if (backend.folder.query.length === 0 && backend.folder.narrow.length === 0)
+            searchField.text = ""
+        if (!editing) {
+            pathField.text = backend.typedPath()
+            editing = true
+        }
         pathField.forceActiveFocus()
         pathField.selectAll()
     }
@@ -31,33 +34,53 @@ Rectangle {
         editing = false
         editDone()
     }
-    // Opens one of the bar's menus with the keyboard in it. A path being
-    // typed, here or in the pane keys go to, is put away first: left to
-    // lose its focus to the menu, it would hand the keyboard back to the
-    // files from under the open menu.
-    function openMenu(menu, button) {
-        const pane = ApplicationWindow.window ? ApplicationWindow.window.activePane : null
-        if (pane && pane.editingPath)
-            pane.focusView()
-        if (editing)
-            stopEditing()
-        menu.popup(button, LayoutMirroring.enabled ? button.width - menu.width : 0, button.height + 4)
-    }
-
     // /: search this folder and every folder below it, as you type. The
     // results replace the folder until Escape, or until going elsewhere.
-    readonly property bool searching: backend.folder.query.length > 0 || searchFocused
+    readonly property bool searching: backend.folder.query.length > 0 || backend.folder.narrow.length > 0 || searchFocused
     readonly property bool searchFocused: searchField.activeFocus
+    // Whether the field narrows this folder to what's typed, rather than
+    // searching every folder below it.
+    property bool narrowing: false
     function search() {
+        // What narrowed this folder becomes the search, looking deeper.
+        const narrowed = backend.folder.narrow
+        narrowing = false
+        if (narrowed.length > 0) {
+            const q = narrowed.trim()
+            if (q.length > 0) {
+                searchField.text = narrowed
+                backend.folder.query = q
+                searchField.forceActiveFocus()
+                searchField.cursorPosition = searchField.text.length
+                return
+            }
+            backend.folder.narrow = ""
+            searchField.text = ""
+        }
         searchField.forceActiveFocus()
         searchField.selectAll()
     }
-    // S and Shift+S, through the sort menu's orders.
-    function stepSort(by) { sortMenu.step(by) }
+    // Letters and digits typed over the folder narrow it to the items whose
+    // names contain them, from the first key, and the typing goes on in the
+    // field. With a search up, they go on its query instead.
+    function narrowBy(text) {
+        if (backend.folder.query.length > 0 || searchDelay.running) {
+            searchField.text += text
+            searchDelay.restart()
+        } else {
+            narrowing = true
+            searchField.text = backend.folder.narrow + text
+            backend.folder.narrow = searchField.text
+        }
+        searchField.forceActiveFocus()
+        searchField.cursorPosition = searchField.text.length
+    }
     function endSearch() {
         searchDelay.stop()
         searchField.text = ""
         backend.folder.query = ""
+        backend.folder.narrow = ""
+        narrowing = false
         editDone()
     }
     Timer {
@@ -68,22 +91,39 @@ Rectangle {
     // Going to another folder ends the search there.
     Connections {
         target: backend.folder
-        function onQueryChanged() { if (backend.folder.query === "" && !searchField.activeFocus) searchField.text = "" }
+        function onQueryChanged() { if (backend.folder.query === "" && backend.folder.narrow === "" && !searchField.activeFocus) searchField.text = "" }
+        function onNarrowChanged() {
+            if (backend.folder.narrow === "" && !searchField.activeFocus) {
+                bar.narrowing = false
+                if (backend.folder.query === "")
+                    searchField.text = ""
+            }
+        }
+        // Going to another folder while typing (Alt+← and Alt+→ work from
+        // the field) ends the filter or a pending search there too: what was
+        // typed was for the folder left, and the keyboard goes back to the files.
+        function onPathChanged() {
+            const pendingSearch = searchDelay.running
+            searchDelay.stop()
+            if (!bar.narrowing && !pendingSearch)
+                return
+            bar.narrowing = false
+            searchField.text = ""
+            if (searchField.activeFocus)
+                bar.editDone()
+        }
     }
 
     // Transparent: the window draws one bar across the whole top, so the
     // path bars of one or two panes read as part of it.
     color: "transparent"
-    implicitHeight: 60
+    implicitHeight: Math.round(60 * theme.textScale)
 
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 26
-        // A file chooser's buttons sit as close to the window's edges as
-        // the bar's own sit to the top: 12 all round.
-        anchors.rightMargin: chooser ? 12 : 20
+        anchors.rightMargin: 14
         spacing: 4
-
 
         PlainField {
             id: pathField
@@ -109,16 +149,17 @@ Rectangle {
             visible: bar.searching && !bar.editing
             font.pixelSize: Math.round(14 * theme.textScale)
             // Room at the end for where it searches; padding isn't mirrored.
-            leftPadding: LayoutMirroring.enabled ? scope.implicitWidth + 24 + searchingSpinner.room : 12
-            rightPadding: LayoutMirroring.enabled ? 12 : scope.implicitWidth + 24 + searchingSpinner.room
+            readonly property int scopeRoom: scope.visible ? Math.ceil(scope.width) + 24 : 12
+            leftPadding: LayoutMirroring.enabled ? scopeRoom + searchingSpinner.room : 12
+            rightPadding: LayoutMirroring.enabled ? 12 : scopeRoom + searchingSpinner.room
             // Turning while the search goes through the folders, beside
             // where it searches.
             Spinner {
                 id: searchingSpinner
                 readonly property int room: visible ? width + 10 : 0
                 visible: backend.folder.loading && backend.folder.query.length > 0
-                anchors.right: scope.left
-                anchors.rightMargin: 10
+                anchors.right: scope.visible ? scope.left : parent.right
+                anchors.rightMargin: scope.visible ? 10 : 12
                 anchors.verticalCenter: parent.verticalCenter
             }
             // Where it searches, at the end of the field. Unlike a
@@ -132,25 +173,68 @@ Rectangle {
                     translator.language
                     return backend.crumbs.length > 0 ? backend.crumbs[backend.crumbs.length - 1].name : ""
                 }
+                // Reserve at least half the field for the typed query, eliding
+                // or hiding the scope label in narrow split panes at large text scales.
+                readonly property real maxRoom: Math.max(0, Math.floor(searchField.width * 0.5) - 24 - searchingSpinner.room)
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                text: backend.path.startsWith("plugin:") ? qsTr("Search %1").arg(here) : qsTr("Search %1 and below").arg(here)
-                textFormat: Text.PlainText
+                width: Math.min(implicitWidth, maxRoom)
+                visible: width >= 40
+                elide: Text.ElideRight
+                // Narrowing, like a plugin's view, looks no deeper than here.
+                text: bar.narrowing || backend.path.startsWith("plugin:") ? qsTr("Search %1").arg(here) : qsTr("Search %1 and below").arg(here)
                 color: theme.secondaryForeground
                 size: 12
             }
-            onTextEdited: searchDelay.restart()
+            // Narrowing needs nothing read, so it follows every key at once.
+            onTextEdited: {
+                if (bar.narrowing)
+                    backend.folder.narrow = text
+                else
+                    searchDelay.restart()
+            }
+            onActiveFocusChanged: if (!activeFocus && backend.folder.narrow === "") bar.narrowing = false
+            // No name holds a /, so typing one while narrowing searches
+            // every folder below for what's typed, as / does over the folder.
+            Keys.onPressed: (event) => {
+                if (bar.narrowing && event.text === "/") {
+                    if (backend.path !== "recent:")
+                        bar.search()
+                    event.accepted = true
+                }
+            }
+            // Narrowing, Enter opens the first match, as it would from the
+            // folder: into a folder (which ends the narrowing), or a file in
+            // its app. ↓ goes to the matches instead, to pick another.
+            function openFirst() {
+                if (backend.folder.narrow.trim().length === 0) {
+                    bar.endSearch()
+                    return
+                }
+                const first = backend.folder.count > 0 ? backend.folder.get(0).path : ""
+                if (!first)
+                    return
+                bar.editDone()
+                backend.open(first)
+            }
             // Enter or ↓ goes to the results, leaving the search up.
             function toResults() {
                 searchDelay.stop()
+                if (bar.narrowing) {
+                    if (backend.folder.narrow.trim().length === 0)
+                        bar.endSearch()
+                    else
+                        bar.editDone()
+                    return
+                }
                 backend.folder.query = text.trim()
                 if (backend.folder.query === "")
                     bar.endSearch()
                 else
                     bar.editDone()
             }
-            onAccepted: toResults()
+            onAccepted: bar.narrowing ? openFirst() : toResults()
             Keys.onDownPressed: toResults()
             Keys.onEscapePressed: bar.endSearch()
         }
@@ -159,7 +243,11 @@ Rectangle {
             visible: !bar.editing && !bar.searching
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentWidth: Math.max(width, crumbs.implicitWidth)
+            // 4 px of bleed on each side keeps the first and last crumbs'
+            // drop highlight inside the clip without shifting resting text.
+            Layout.leftMargin: -4
+            Layout.rightMargin: -4
+            contentWidth: Math.max(width, crumbs.implicitWidth + 8)
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             // Long paths keep their end in view; that's where you are.
@@ -173,7 +261,7 @@ Rectangle {
                 id: crumbs
                 // A Row isn't placed by its Flickable, so it's moved to the
                 // right edge by hand when mirrored.
-                x: LayoutMirroring.enabled ? parent.width - width : 0
+                x: LayoutMirroring.enabled ? parent.width - width - 4 : 4
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10
 
@@ -196,10 +284,31 @@ Rectangle {
                         }
                         FolioText {
                             text: crumb.modelData.name
-                            textFormat: Text.PlainText
-                            color: crumb.last ? theme.brightForeground : crumbMouse.containsMouse ? theme.foreground : theme.secondaryForeground
+                            color: crumb.last || crumbDrop.lit ? theme.brightForeground : crumbMouse.containsMouse ? theme.foreground : theme.secondaryForeground
                             size: 14
                             font.weight: crumb.last ? Font.DemiBold : Font.Normal
+                            // Files dropped on a folder up the path land in
+                            // it, the way to take something out of the
+                            // folder it's in; it lights up to say it would
+                            // take them. Not the folder shown, which the
+                            // view below drops into.
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                z: -1
+                                visible: crumbDrop.lit
+                                radius: Math.min(4, theme.radius)
+                                color: Qt.alpha(theme.accent, 0.16)
+                                border.width: 1
+                                border.color: theme.accent
+                            }
+                            ItemDrop {
+                                id: crumbDrop
+                                objectName: "crumbDrop"
+                                anchors.margins: -4
+                                folder: crumb.last ? "" : crumb.modelData.path
+                                springs: false
+                            }
                             MouseArea {
                                 id: crumbMouse
                                 anchors.fill: parent
@@ -215,100 +324,41 @@ Rectangle {
             }
         }
 
-        Item { implicitWidth: 16 }
-        // First of the buttons, before those for the folder shown.
-        AbstractButton {
-            id: help
-            visible: bar.showsHelp
-            // As wide as the buttons beside it, the ? itself smaller.
-            implicitWidth: 36
-            implicitHeight: 36
-            focusPolicy: Qt.NoFocus
-            hoverEnabled: true
-            text: qsTr("Keyboard shortcuts")
-            Accessible.name: text
-            onClicked: bar.helpRequested()
-            FolioToolTip {
-                visible: help.hovered
-                text: help.text
-            }
-            contentItem: Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 22
-                    height: 22
-                    radius: width / 2
-                    color: "transparent"
-                    border.width: 1
-                    border.color: help.hovered ? theme.foreground : Qt.alpha(theme.secondaryForeground, 0.4)
-                    FolioText {
-                        anchors.centerIn: parent
-                        text: "?"
-                        size: 13
-                        color: help.hovered ? theme.foreground : Qt.alpha(theme.secondaryForeground, 0.6)
-                    }
+        Item {
+            visible: bar.showNav
+            implicitWidth: 6
+        }
+        // Mirrored, back points right.
+        Row {
+            visible: bar.showNav
+            spacing: 0
+            IconButton {
+                objectName: "backButton"
+                implicitWidth: Math.round(28 * theme.textScale)
+                glyph: LayoutMirroring.enabled ? "forward" : "back"
+                text: qsTr("Back")
+                enabled: backend.canBack
+                onClicked: {
+                    bar.stopEditing()
+                    backend.back()
                 }
             }
-            background: null
-        }
-        // In a file chooser, the app's filters when it gives a choice of
-        // them: a menu under the button, which names the one in use on
-        // hover. The right pane of a split leaves them to the left one.
-        IconButton {
-            id: filterButton
-            visible: !!chooser && chooser.filters.length > 1 && !bar.closable
-            glyph: "filter"
-            text: chooser ? chooser.filters[chooser.filter] || "" : ""
-            active: filterMenu.visible
-            // A second click closes it, as the sort button's does.
-            onClicked: filterMenu.visible ? filterMenu.close() : bar.openMenu(filterMenu, filterButton)
-            FolioMenu {
-                id: filterMenu
-                // A press on the button is left to its click, which closes it.
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                Repeater {
-                    model: chooser ? chooser.filters : []
-                    FolioMenuItem {
-                        required property int index
-                        required property string modelData
-                        text: modelData
-                        checked: index === chooser.filter
-                        onTriggered: chooser.filter = index
-                    }
+            IconButton {
+                objectName: "forwardButton"
+                implicitWidth: Math.round(28 * theme.textScale)
+                glyph: LayoutMirroring.enabled ? "back" : "forward"
+                text: qsTr("Forward")
+                enabled: backend.canForward
+                onClicked: {
+                    bar.stopEditing()
+                    backend.forward()
                 }
             }
         }
-        // Shows the current view; clicking moves to the next one.
-        IconButton {
-            glyph: bar.viewMode
-            // Names what a click does, like the buttons beside it.
-            text: bar.viewMode === "columns" ? qsTr("Show as list")
-                : bar.viewMode === "list" ? qsTr("Show as grid")
-                : qsTr("Show as columns")
-            onClicked: bar.cycleView()
-        }
-        IconButton {
-            id: sortButton
-            // Shows the order in use, and says it on hover.
-            glyph: sortMenu.current.glyph
-            text: sortMenu.current.tip
-            active: sortMenu.visible
-            // Under the button, reaching toward the files.
-            // A second click closes it.
-            onClicked: sortMenu.visible ? sortMenu.close() : bar.openMenu(sortMenu, sortButton)
-        }
-        // Ctrl+F opens the filters from the keyboard, the name field
-        // included: the funnel, like the buttons beside it, takes no Tab.
-        Shortcut {
-            sequence: "Ctrl+F"
-            enabled: filterButton.visible && !filterMenu.visible
-            onActivated: bar.openMenu(filterMenu, filterButton)
-        }
-        SortMenu {
-            id: sortMenu
-            // A press on the button it opens under is left to the button's
-            // click, which closes it.
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+        Item {
+            visible: bar.closable
+            implicitWidth: 14
         }
         IconButton {
             visible: bar.closable

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QDateTime>
+#include <QEventLoopLocker>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <atomic>
@@ -13,7 +15,6 @@
 #include <optional>
 
 class QMimeData;
-class QProcess;
 
 // What can be done to files: the clipboard (copy, cut, paste, and yanking
 // paths as text), trash, rename, new folder, and opening with another app.
@@ -24,16 +25,30 @@ class QProcess;
 class FileOps : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(qreal progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
     Q_PROPERTY(int cutCount READ cutCount NOTIFY clipboardChanged)
     Q_PROPERTY(QVariantMap clash READ clash NOTIFY clashChanged)
     Q_PROPERTY(QString undoName READ undoName NOTIFY historyChanged)
+    // The copies and moves waiting for the work under way to finish, each
+    // said as what it will do ("Copy a.mov to Footage"), in their order.
+    Q_PROPERTY(QStringList queue READ queue NOTIFY queuedChanged)
+    Q_PROPERTY(int queued READ queued NOTIFY queuedChanged)
+    // What letting go of the files dragged over a folder would do, "Copy to
+    // Pictures" or "Move to Pictures"; empty with no drag over one.
+    Q_PROPERTY(QString dropHint READ dropHint NOTIFY dropHintChanged)
 
 public:
     explicit FileOps(QObject *parent = nullptr);
     ~FileOps() override;
 
     QString busy() const { return m_busy; }
+    int queued() const { return int(m_queue.size()); }
+    QStringList queue() const;
+    QString dropHint() const { return m_dropHint; }
+    // How far the work under way has got (0..1), or -1 when there is no
+    // known fraction yet (idle, measuring folders, or open-ended work).
+    qreal progress() const { return m_progress; }
     bool canPaste() const;
     // How many items the clipboard holds cut, and whether `path` is one or inside one, which the views draw dimmer.
     int cutCount() const { return int(m_cut.size()); }
@@ -44,8 +59,9 @@ public:
     struct Job {
         std::atomic<bool> cancelled = false;
         std::atomic<int> done = 0, total = 0;
-        // Bytes copied so far, for showing progress through one big file.
-        std::atomic<qint64> bytes = 0;
+        // Bytes copied so far, and total bytes to copy (-1 while measuring
+        // folders before copying starts, 0 when not measured in bytes).
+        std::atomic<qint64> bytes = 0, totalBytes = 0;
         // A single folder counts what's in it as its items, set by the
         // worker once it has listed it.
         QString countIn;
@@ -94,18 +110,22 @@ public:
     // plain text, so pasting into a terminal or editor gives the path.
     // Whether Shift is held right now, for menus that change with it.
     Q_INVOKABLE static bool shiftHeld();
-    Q_INVOKABLE static bool altHeld();
     Q_INVOKABLE void copy(const QStringList &paths);
     Q_INVOKABLE void cut(const QStringList &paths);
     Q_INVOKABLE void yank(const QStringList &paths);
     Q_INVOKABLE void paste(const QString &folder);
     // Files dropped on a folder: moved when they're on the same drive,
-    // copied from another drive. Dropping something where it already is
-    // does nothing.
-    Q_INVOKABLE void dropInto(const QList<QUrl> &urls, const QString &folder);
+    // copied from another drive, or as Ctrl (copy) and Shift (move) say.
+    // Returns Qt::MoveAction when every file moved, Qt::CopyAction when
+    // copied (or some of each), and Qt::IgnoreAction when refused.
+    Q_INVOKABLE int dropInto(const QList<QUrl> &urls, const QString &folder);
     // Whether these can be dropped on `folder`: not onto themselves, and
     // not into the trash, which only Delete fills.
     Q_INVOKABLE bool canDrop(const QList<QUrl> &urls, const QString &folder) const;
+    // Files are held over `folder`, or have left it: dropHint says what a
+    // drop there would do, following Ctrl and Shift as they're pressed.
+    Q_INVOKABLE void hoverDrop(const QList<QUrl> &urls, const QString &folder);
+    Q_INVOKABLE void leaveDrop(const QString &folder);
     // Files as a text/uri-list, for dragging them somewhere, and back from
     // dropped URLs to the paths of the local ones. QUrl escapes what a
     // path may hold but a URI can't (a "#" or "?" in a name).
@@ -119,6 +139,9 @@ public:
     // Whether these are all archives bsdtar can unpack (zip, tar and its
     // compressed forms, 7z, rar), never a disk image, which is for burning.
     Q_INVOKABLE bool canExtract(const QStringList &paths) const;
+    // Pure extension-only archive check (no filesystem stat): matches the
+    // archive types canExtract() unpacks.
+    static bool isExtractableName(const QString &path);
     // Unpacks each archive beside itself: an archive of one item gives
     // that item, one of several a folder named after the archive.
     Q_INVOKABLE void extract(const QStringList &paths);
@@ -133,11 +156,11 @@ public:
 
     // The trash, per the freedesktop Trash spec: each item in Trash/files
     // has a note in Trash/info saying where it came from.
-    Q_INVOKABLE bool inTrash(const QString &path) const;
+    Q_INVOKABLE static bool inTrash(const QString &path);
     // Where a trashed item came from, or empty if its note is missing.
-    Q_INVOKABLE static QString originalPath(const QString &trashedPath);
+    static QString originalPath(const QString &trashedPath);
     // When it was trashed, from its note.
-    Q_INVOKABLE static QDateTime deletedAt(const QString &trashedPath);
+    static QDateTime deletedAt(const QString &trashedPath);
     // Puts items back where they came from (recreating the folder if it's
     // gone, and never overwriting what's there now).
     Q_INVOKABLE void restore(const QStringList &paths);
@@ -151,12 +174,21 @@ public:
     // ".pdf" in "Report v1.2.pdf", ".tar.gz" kept whole. -1 for folders and
     // dotfiles, which have none.
     Q_INVOKABLE static int extensionStart(const QString &name, bool isDir);
-    // Makes "New Folder" (or "New Folder 2"...); done() names it.
-    Q_INVOKABLE void newFolder(const QString &folder);
+    // First free name in `folder` for a new folder ("Untitled Folder",
+    // "Untitled Folder 2"...).
+    Q_INVOKABLE QString suggestNewFolderName(const QString &folder) const;
+    // Makes a folder named `name` in `folder`; empty string on success, or why not.
+    Q_INVOKABLE QString createFolder(const QString &folder, const QString &name);
 
     // The apps that can open a file, from the desktop's MIME database:
-    // {id, name, isDefault}, the default first.
-    Q_INVOKABLE QVariantList appsFor(const QString &path) const;
+    // {id, name, isDefault}, the default first. When `knownMime` is given,
+    // uses it directly without opening the file on the UI thread.
+    Q_INVOKABLE QVariantList appsFor(const QString &path, const QString &knownMime = {}) const;
+    // Every app that shows in a launcher and takes files: {id, name}, by
+    // name. When `path` (or `knownMime`) is given, the apps that claim its
+    // type come first (the default on top), followed by every other app by
+    // name, without duplicating the Omarchy default editor handler.
+    Q_INVOKABLE QVariantList allApps(const QString &path = {}, const QString &knownMime = {}) const;
     Q_INVOKABLE void openWith(const QString &path, const QString &appId);
     // Makes the app what the file's type opens with from now on.
     Q_INVOKABLE void setDefaultApp(const QString &path, const QString &appId);
@@ -184,7 +216,12 @@ public:
     Q_INVOKABLE void burn(const QString &image, const QString &id);
 
     // Stops the work under way at the next file; what's done stays done.
+    // What waits behind it still goes ahead: each is let go of on its own.
     Q_INVOKABLE void cancel();
+    // Lets go of the copy or move at `index` of the queue, before it starts.
+    Q_INVOKABLE void dequeue(int index);
+    // Lets go of every one that waits; the work under way carries on.
+    Q_INVOKABLE void clearQueue();
     // Deletes this once the work under way is done, for a pane that's
     // closed: what the work changes still reaches the history.
     void deleteWhenDone();
@@ -246,6 +283,9 @@ public:
     // An Opens with list without the entries named like the editor handler,
     // when that's its default and first entry.
     static QVariantList foldHandlerRepeats(QVariantList apps);
+    // Non-empty when `path` is a symlink that can't be followed (missing
+    // target, loop, permission denied), saying why it can't be opened.
+    static QString linkProblem(const QString &path);
     // Opens the file in that app; a sentence saying why not when it can't.
     static QString openInDefaultApp(const QString &path);
     // Whether the item at `path` is on the drive `folder` is on.
@@ -271,6 +311,15 @@ public:
     // How transfer() takes the paths: copied, moved, or as a drop takes
     // them, each moved from the folder's drive and copied from any other.
     enum Mode { Copy, Move, Drop };
+    // What a drop does with these keys held: Ctrl copies, Shift moves, and
+    // neither leaves it to the drives (see dropInto).
+    static Mode dropMode(Qt::KeyboardModifiers modifiers);
+    // What a drop does with its files: each is moved or copied by its own
+    // drive, so files from several drives can be some of each.
+    enum DropAction { Copies, Moves, MovesSomeCopiesOthers };
+    static DropAction dropAction(const QStringList &paths, const QString &folder, Mode mode);
+    // What dropHint says for a drop that does this into `folder`.
+    static QString dropHintFor(DropAction action, const QString &folder);
     // What to do when a name is taken: put it beside under a "(copy)" name,
     // leave it, or replace what's there (sending that to the trash), which
     // for a folder onto a folder merges them, each clash inside replaced.
@@ -286,13 +335,24 @@ public:
 
 signals:
     void busyChanged();
+    void progressChanged();
+    void jobFinished();
     void clipboardChanged();
     void failed(const QString &message);
+    // Work was asked for, and nothing's in its way: what was said about
+    // the work before it has been read. Not said for what work goes on to
+    // by itself (an extraction placing what it unpacked), whose problems
+    // are still news.
+    void asked();
     // Files whose permissions setExecutable changed.
     void modesChanged(const QStringList &paths);
     void notice(const QString &notice);
+    // A notification about this work was clicked: its window comes forward.
+    void activateRequested();
     void clashChanged();
     void historyChanged();
+    void queuedChanged();
+    void dropHintChanged();
     // A drive mounted at `root` is about to be changed: whatever shows a
     // folder on it leaves.
     void releasing(const QString &root);
@@ -303,11 +363,10 @@ signals:
     // An item renamed from `from` to `to`, by Rename or by undoing or
     // redoing one, for the sidebar's pins and hidden folders to follow.
     void renamed(const QString &from, const QString &to);
-    // A new folder was made in `folder`, named `name`, for naming right away.
-    void folderCreated(const QString &folder, const QString &name);
 
 private:
     void setBusy(const QString &busy);
+    void setProgress(qreal progress);
     void deleteIfDone();
     // What a piece of work takes part in beside other panes' (see
     // canStart()): file work, an undo or redo, or changing a drive.
@@ -328,10 +387,38 @@ private:
     // returns to `done`, back on this one. Refused (saying so) when other
     // panes' work came first.
     template <typename Work, typename Done>
-    bool inBackground(const std::function<QString(const Job &)> &label, Work work, Done done, Lane lane = Lane::Files);
+    bool inBackground(const std::function<QString(const Job &)> &label, Work work, Done done, Lane lane = Lane::Files,
+                      QStringList activePaths = {});
+    // Runs a quick delete/trash off the UI thread alongside active file work
+    // in this pane, as long as its paths don't overlap any active or pending work.
+    template <typename Work, typename Done>
+    bool runBeside(const QStringList &paths, Work work, Done done);
+    static bool overlapsActiveWork(const QStringList &paths);
     // Copies or moves, first asking about each name that's taken, then off
     // the UI thread, showing how far it's got meanwhile.
     void transferInBackground(const QStringList &paths, const QString &folder, Mode mode, bool releaseClipboard);
+    // The same, but with work already under way here it waits its turn
+    // rather than being refused. Returns true when started immediately,
+    // false when queued (or empty).
+    bool transferOrQueue(const QStringList &paths, const QString &folder, Mode mode, bool releaseClipboard);
+    bool canStartTransfer(const QStringList &paths, const QString &folder) const;
+    // Keeps the event loop alive while queued work waits, even if the last window closes.
+    void syncQueueLock();
+    // Wakes every pane whose queue may now be free to start.
+    static void wakeQueues();
+    // Starts the next copy or move that waited, once nothing's in its way.
+    void startQueued();
+    // The drag is over, or what it was held over is gone: no hint.
+    void endHover();
+    void refreshDropHint();
+
+protected:
+    // A drag that ends (dropped, cancelled, or carried out of the window)
+    // ends the hint, whether or not what it was held over is still there
+    // to say it left.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
     void startTransfer(const QStringList &paths, const QString &folder, Mode mode, bool releaseClipboard,
                        const QHash<QString, Choice> &choices = {}, bool duplicating = false);
     // Remembers a change for undo, forgetting what was undone before it.
@@ -344,22 +431,35 @@ private:
     void step(bool undoing);
     // Says the work was stopped, and how far it got.
     void sayStopped(const Job &job);
-    // Runs a helper program (bsdtar) while showing `busy`, one piece of
-    // work at a time like the rest. `missing` says what to install when it
-    // isn't there, and `stopped` what a cancel left; `finished` gets its
-    // exit code, or -1 if it crashed. Returns the program, or null when
-    // other work is under way.
-    QProcess *runTool(const QString &program, const QStringList &args, const QString &busy, const QString &missing,
-                      const QString &stopped, const std::function<void(QProcess *, int)> &finished);
 
     QString m_busy;
+    qreal m_progress = -1;
+    struct Queued {
+        QStringList paths;
+        QString folder;
+        Mode mode;
+        bool releaseClipboard;
+        QString label;
+    };
+    QList<Queued> m_queue;
+    std::optional<QEventLoopLocker> m_queueLock;
+    // The drag held over a folder, for dropHint.
+    QList<QUrl> m_hoverUrls;
+    QString m_hoverFolder;
+    // What the drop would do with no key held, worked out once per folder.
+    DropAction m_hoverUnkeyed = Copies;
+    QString m_dropHint;
+    QTimer m_hoverKeys;
     // The clipboard's cut items, read once each time it changes.
     QSet<QString> m_cut;
     std::shared_ptr<Job> m_job;
     // The lane this pane's work under way is counted in.
     std::optional<Lane> m_lane;
-    QProcess *m_process = nullptr;
-    bool m_killed = false;
+    // Paths touched by this pane's running job or side deletes, so a delete
+    // beside an active copy never touches what's being copied or deleted.
+    QStringList m_activePaths;
+    QList<std::pair<int, QStringList>> m_sideWork;
+    int m_nextSideId = 0;
     // Work waiting on answers about the names it would take: each item
     // whose name is taken, with the folder it's going into, and what
     // carries on once the last answer is in.
@@ -367,6 +467,7 @@ private:
         QList<std::pair<QString, QString>> clashing;
         QHash<QString, Choice> choices;
         std::function<void(const QHash<QString, Choice> &)> then;
+        QStringList activePaths;
     };
     std::optional<Pending> m_pending;
 };

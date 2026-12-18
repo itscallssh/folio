@@ -1,6 +1,6 @@
 #include "translator.h"
+#include "pathwatch.h"
 
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -8,6 +8,8 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QStandardPaths>
+#include <cstring>
 
 namespace {
 
@@ -40,12 +42,15 @@ QString readLanguage(const QString &path) {
 // app's numbers and dates match the desktop's (Arabic there uses Western
 // digits); without Omarchy, Qt's own locale for the code.
 QLocale formatLocale(const QString &language) {
-    QFile registry(qEnvironmentVariable("OMARCHY_PATH") + "/default/i18n/locales.json");
-    if (registry.open(QIODevice::ReadOnly)) {
-        const QString name = QJsonDocument::fromJson(registry.readAll()).object()
-                                 .value(language).toObject().value("formatLocale").toString();
-        if (!name.isEmpty())
-            return QLocale(name);
+    const QString omarchyPath = qEnvironmentVariable("OMARCHY_PATH");
+    if (!omarchyPath.isEmpty()) {
+        QFile registry(omarchyPath + "/default/i18n/locales.json");
+        if (registry.open(QIODevice::ReadOnly)) {
+            const QString name = QJsonDocument::fromJson(registry.readAll()).object()
+                                     .value(language).toObject().value("formatLocale").toString();
+            if (!name.isEmpty())
+                return QLocale(name);
+        }
     }
     return QLocale(language);
 }
@@ -103,7 +108,9 @@ QString Translator::pluralCategory(const QString &code, long long count) {
 
 Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
     : QTranslator(parent),
-      m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
+      m_languageFile(languageFile.isEmpty()
+                         ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/omarchy/language"
+                         : languageFile),
       m_catalogDirectory(catalogDirectory) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
@@ -136,9 +143,14 @@ bool Translator::isEmpty() const {
 }
 
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
+    if (!sourceText)
+        return {};
     QReadLocker locker(&m_lock);
     // A null string tells Qt there is no translation, so it shows the English.
-    const auto [code, value] = m_strings.value(QString::fromUtf8(sourceText));
+    const auto it = m_strings.constFind(QByteArray::fromRawData(sourceText, qsizetype(std::strlen(sourceText))));
+    if (it == m_strings.cend())
+        return {};
+    const auto &[code, value] = it.value();
     if (value.isString())
         return value.toString();
     if (value.isObject()) {
@@ -167,17 +179,10 @@ QHash<QString, QPair<QString, QJsonValue>> Translator::catalog(const QString &di
 }
 
 void Translator::reload() {
-    const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
-
     // omarchy-language replaces the file, which drops it from the watch, and a
-    // first pick creates it; watch its directory too and re-arm every time.
-    const QString directory = QFileInfo(m_languageFile).absolutePath();
-    if (QFileInfo::exists(directory))
-        m_watcher.addPath(directory);
-    if (QFileInfo::exists(m_languageFile))
-        m_watcher.addPath(m_languageFile);
+    // first pick creates it; watch its nearest existing ancestor too and re-arm
+    // every time so creating ~/.config/omarchy later works without restarting.
+    armPathWatch(m_watcher, {QFileInfo(m_languageFile).absolutePath(), m_languageFile}, true);
 
     // Catalogs are compiled in, so only a different language needs a reload.
     const QString language = readLanguage(m_languageFile);
@@ -185,6 +190,10 @@ void Translator::reload() {
         return;
 
     const auto strings = catalog(m_catalogDirectory, language);
+    QHash<QByteArray, QPair<QString, QJsonValue>> utf8Strings;
+    utf8Strings.reserve(strings.size());
+    for (auto it = strings.cbegin(); it != strings.cend(); ++it)
+        utf8Strings.insert(it.key().toUtf8(), it.value());
     QLocale locale = formatLocale(language);
     const QLocale dates = ::dateLocale(locale);
     // name() drops nondefault scripts (sr_Latn_RS becomes sr_RS). Keep the
@@ -194,7 +203,7 @@ void Translator::reload() {
         QWriteLocker locker(&m_lock);
         m_language = language;
         m_dateLocale = dateName;
-        m_strings = strings;
+        m_strings = std::move(utf8Strings);
     }
     // Numbers and sorting still follow the UI language, as does mirroring.
     // Dates use their separate locale without changing those defaults.
