@@ -101,7 +101,7 @@ Item {
             // A folder's card and a plugin's item draw their own cue.
             readonly property Item drawn: tile.isDir || tile.kind === "item" ? null : artLoader.item
             objectName: drawn ? "selectionFrame" : ""
-            readonly property real dpr: tile.Window.window ? tile.Window.window.devicePixelRatio : Screen.devicePixelRatio
+            readonly property real dpr: tile.Window.window?.devicePixelRatio ?? Screen.devicePixelRatio
             // Sides on the window's device pixels: the box's place in the
             // window is read again whenever the tile, the box or the grid
             // under it moves, and each edge is rounded there. Every side is

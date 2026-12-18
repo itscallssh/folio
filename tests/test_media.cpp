@@ -1673,15 +1673,15 @@ private slots:
         QQmlComponent component(&engine);
         // Off the pixel grid on purpose: the tile at a fractional place and
         // an odd width, so its box lands between pixels in the window.
-        component.setData("import QtQuick\nItem { width: 400; height: 300\n"
+        component.setData("import QtQuick\nWindow { id: fixture; width: 400; height: 300\n"
                           "  property alias tile: tile\n"
                           "  property string file; property string kind; property string mime; property string ext\n"
                           "  property real zoom: 1; property bool current; property bool cursor\n"
                           "  FileTile { id: tile; x: 10.4; y: 7.7; width: 167; height: 192\n"
-                          "    index: 0; name: 'file'; path: parent.file; isDir: false; kind: parent.kind\n"
-                          "    mime: parent.mime; extension: parent.ext; size: 1; modified: new Date(0)\n"
+                          "    index: 0; name: 'file'; path: fixture.file; isDir: false; kind: fixture.kind\n"
+                          "    mime: fixture.mime; extension: fixture.ext; size: 1; modified: new Date(0)\n"
                           "    itemCount: -1; icon: ''; selected: false\n"
-                          "    zoom: parent.zoom; current: parent.current; cursor: parent.cursor } }\n",
+                          "    zoom: fixture.zoom; current: fixture.current; cursor: fixture.cursor } }\n",
                           QUrl::fromLocalFile(sourceFolder() + "/TileFrameZoomTest.qml"));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         struct Case { QString path; QString kind; QString mime; QString ext; };
@@ -1694,6 +1694,8 @@ private slots:
                         {"zoom", zoom}, {"cursor", !current}, {"current", current},
                     }));
                     QVERIFY2(holder, qPrintable(component.errorString()));
+                    auto *window = qobject_cast<QQuickWindow *>(holder.get());
+                    QVERIFY(window);
                     auto *tile = holder->property("tile").value<QQuickItem *>();
                     QVERIFY(tile);
                     auto *frame = tile->findChild<QQuickItem *>("selectionFrame");
@@ -1702,7 +1704,8 @@ private slots:
                     const QString what = c.kind + " at " + QString::number(zoom);
                     for (QQuickItem *up = frame; up && up != tile; up = up->parentItem())
                         QVERIFY2(qFuzzyCompare(up->scale(), 1.0), qPrintable(what + ": the frame is scaled"));
-                    const qreal dpr = frame->property("dpr").toReal();
+                    const qreal dpr = window->effectiveDevicePixelRatio();
+                    QCOMPARE(frame->property("dpr").toReal(), dpr);
                     const qreal border = frame->property("border").value<QObject *>()->property("width").toReal();
                     QVERIFY2(border * dpr >= 1.0 - 1e-9, qPrintable(what));
                     QCOMPARE(border * dpr, qreal(qRound(border * dpr)));
