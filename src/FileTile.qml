@@ -33,6 +33,10 @@ Item {
     // Cut and not yet pasted: its picture faded and its name in the colour of
     // a disabled menu entry.
     readonly property bool cut: fileOps.cutCount > 0 && fileOps.isCut(path)
+    // Pointer hover only shows during mouse navigation; the keyboard cursor
+    // frame only shows during keyboard navigation.
+    readonly property bool pointerHovered: hover.hovered && InputMode.pointer
+    readonly property bool showCursor: tile.cursor && InputMode.keyboard
 
     signal clicked(int modifiers)
     signal activated()
@@ -115,7 +119,7 @@ Item {
             readonly property rect shown: drawn ? drawn.shown : Qt.rect(0, 0, 0, 0)
             readonly property real frameLeft: snap(shown.x * tile.zoom - 3, origin.x)
             readonly property real frameTop: snap(shown.y * tile.zoom - 3, origin.y)
-            visible: drawn !== null && (tile.current || tile.cursor || hover.hovered)
+            visible: drawn !== null && (tile.current || tile.showCursor || tile.pointerHovered)
             x: frameLeft
             y: frameTop
             width: snap((shown.x + shown.width) * tile.zoom + 3, origin.x) - frameLeft
@@ -123,7 +127,7 @@ Item {
             color: "transparent"
             antialiasing: true
             border.width: Math.max(1, Math.round((tile.current ? 2 : 1) * dpr)) / dpr
-            border.color: tile.current || tile.cursor ? theme.accent : Qt.alpha(theme.foreground, 0.2)
+            border.color: tile.current || tile.showCursor ? theme.accent : Qt.alpha(theme.foreground, 0.2)
             radius: drawn && drawn.round ? width / 2
                     : tile.iconRadius > 0 ? tile.iconRadius * tile.zoom + 3 : 0
         }
@@ -259,9 +263,9 @@ Item {
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 fillColor: tile.current || tile.dropLit ? Qt.tint(theme.folderFill, Qt.alpha(theme.accent, 0.3))
-                    : hover.hovered ? Qt.tint(theme.folderFill, Qt.alpha(theme.foreground, 0.06))
+                    : tile.pointerHovered ? Qt.tint(theme.folderFill, Qt.alpha(theme.foreground, 0.06))
                     : theme.folderFill
-                strokeColor: tile.current || tile.cursor || tile.dropLit ? theme.accent : "transparent"
+                strokeColor: tile.current || tile.showCursor || tile.dropLit ? theme.accent : "transparent"
                 strokeWidth: tile.dropLit ? 2.5 : tile.current ? 1.5 : 1
                 joinStyle: tile.iconRadius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
                 PathSvg { path: tile.folderPath(tile.iconRadius) }
@@ -376,11 +380,11 @@ Item {
                 size: 76
                 scaled: false
                 stroke: 1.2
-                color: tile.current ? theme.accent : hover.hovered ? tile.hoverColor : theme.foreground
+                color: tile.current ? theme.accent : tile.pointerHovered ? tile.hoverColor : theme.foreground
             }
             Rectangle {
                 objectName: "selectionFrame"
-                visible: tile.cursor
+                visible: tile.showCursor
                 anchors.centerIn: parent
                 width: 82
                 height: 82
